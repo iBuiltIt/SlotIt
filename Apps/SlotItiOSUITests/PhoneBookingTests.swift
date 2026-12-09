@@ -536,6 +536,76 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testDayCircleRecordsSoloAndAppliesTheCheckedCorrection() {
+        let app = launchSamplePractice(minute: 540)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8))
+        let id = String(visit.identifier.dropFirst("day.visit.".count))
+        let circle = app.buttons["day.attendance.\(id)"]
+        XCTAssertTrue(circle.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        circle.tap()
+        XCTAssertTrue(circle.wait(for: \.label, toEqual: "Edit attendance, Attended for Avery Example", timeout: 8))
+        circle.tap()
+        let attending = dayAttending("Avery Example", in: app)
+        XCTAssertTrue(attending.waitForExistence(timeout: 5), app.debugDescription)
+        attending.tap()
+        XCTAssertTrue(circle.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Save Attendance"].exists)
+        circle.tap()
+        XCTAssertTrue(circle.wait(for: \.label, toEqual: "Edit attendance, no-show for Avery Example", timeout: 8))
+    }
+
+    @MainActor
+    func testDayCircleSavesTheCheckedGroupAndSelfPayingDropIn() {
+        let app = launchSamplePractice(priced: true, minute: 540)
+        createExamplePair(in: app)
+        openWorkspacePage("Calendar", in: app)
+        element("day.open.540", in: app).tap()
+        chooseClient("Example Pair", in: app)
+        app.buttons["booking.save"].tap()
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8))
+        let id = String(visit.identifier.dropFirst("day.visit.".count))
+        let circle = app.buttons["day.attendance.\(id)"]
+        XCTAssertTrue(circle.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        circle.tap()
+        XCTAssertTrue(circle.wait(for: \.label, toEqual: "Edit attendance, 2 people attended for Example Pair", timeout: 8))
+        circle.tap()
+        let absent = dayAttending("Robin Example", in: app)
+        XCTAssertTrue(absent.waitForExistence(timeout: 5), app.debugDescription)
+        absent.tap()
+        let addDropIn = element("day.add-attendance-drop-in", in: app)
+        addDropIn.tap()
+        let dropIn = app.buttons["Sam Example"]
+        XCTAssertTrue(dropIn.waitForExistence(timeout: 5), app.debugDescription)
+        dropIn.tap()
+        let charge = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "day.charge-self.", "Charge Self for Sam")).firstMatch
+        XCTAssertTrue(charge.waitForExistence(timeout: 5), app.debugDescription)
+        charge.tap()
+        XCTAssertTrue(labelled("Sam Example · Needs payment", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Save Attendance"].exists)
+        circle.tap()
+        XCTAssertTrue(absent.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(circle.wait(for: \.label, toEqual: "Edit attendance, 2 people attended for Example Pair", timeout: 8))
+        circle.tap()
+        XCTAssertTrue(absent.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(absent.value as? String, "0")
+        XCTAssertEqual(charge.value as? String, "1")
+    }
+
+    @MainActor
+    private func dayAttending(_ name: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "day.attending.", name))
+            .firstMatch
+    }
+
+    @MainActor
     func testTracksGroupAttendanceWithAGuestWithoutPricing() {
         let app = launchSamplePractice()
         openWorkspacePage("Settings", in: app)

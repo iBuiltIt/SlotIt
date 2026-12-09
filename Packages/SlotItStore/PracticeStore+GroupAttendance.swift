@@ -27,6 +27,7 @@ public struct GroupAttendancePreview: Equatable, Sendable {
     fileprivate let useSmallerPackage: Bool?
     fileprivate let additionalOwnSessions: Set<UUID>
     fileprivate let selfChargingMembers: Set<UUID>?
+    fileprivate var selfChargingDropIns: Set<UUID>? = nil
     fileprivate let reassignPayerTo: UUID?
     fileprivate let recordedChoiceID: UUID?
 
@@ -59,13 +60,16 @@ extension PracticeStore {
         try db.read { try standingGroupAttendanceSession(for: visit, in: $0) }
     }
 
+    /// An explicit drop-in payer set applies to this outcome and leaves the attendee plan intact.
     public func previewGroupAttendance(_ attendeeIDs: Set<UUID>?, guestCount: Int = 0, useSmallerPackage: Bool? = nil,
                                        additionalOwnSessions: Set<UUID> = [], selfChargingMembers: Set<UUID>? = nil,
+                                       selfChargingDropIns: Set<UUID>? = nil,
                                        in session: GroupAttendanceSession) throws
         -> GroupAttendancePreview {
         try previewGroupAttendance(in: session, attendeeIDs: attendeeIDs, guestCount: guestCount,
                                    useSmallerPackage: useSmallerPackage, appliesPrepaidSession: false,
-                                   additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers)
+                                   additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                                   selfChargingDropIns: selfChargingDropIns)
     }
 
     public func previewGroupAttendanceChoice(_ choiceID: UUID, in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
@@ -99,6 +103,7 @@ extension PracticeStore {
                                         guestCount: Int, useSmallerPackage: Bool?,
                                         appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID? = nil,
                                         additionalOwnSessions: Set<UUID> = [], selfChargingMembers: Set<UUID>? = nil,
+                                        selfChargingDropIns: Set<UUID>? = nil,
                                         reassignPayerTo: UUID? = nil, recordedChoiceID: UUID? = nil) throws -> GroupAttendancePreview {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
@@ -111,6 +116,7 @@ extension PracticeStore {
                                               in: live, snapshot: snapshot, appliesPrepaidSession: appliesPrepaidSession,
                                               appliesPersonalSessionFor: appliesPersonalSessionFor,
                                               additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                                              selfChargingDropIns: selfChargingDropIns,
                                               reassignPayerTo: reassignPayerTo, recordedChoiceID: recordedChoiceID, db: db)
         }
     }
@@ -140,6 +146,7 @@ extension PracticeStore {
                                                      appliesPersonalSessionFor: preview.appliesPersonalSessionFor,
                                                      additionalOwnSessions: preview.additionalOwnSessions,
                                                      selfChargingMembers: preview.selfChargingMembers,
+                                                     selfChargingDropIns: preview.selfChargingDropIns,
                                                      reassignPayerTo: preview.reassignPayerTo,
                                                      recordedChoiceID: preview.recordedChoiceID, db: db)
             guard current == preview, !preview.appliesPrepaidSession || current.selectedPackage != nil,
@@ -256,12 +263,14 @@ extension PracticeStore {
                                 in session: GroupAttendanceSession, snapshot: LedgerSnapshot,
                                 appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID? = nil,
                                 additionalOwnSessions: Set<UUID>, selfChargingMembers: Set<UUID>? = nil,
+                                selfChargingDropIns: Set<UUID>? = nil,
                                 reassignPayerTo: UUID? = nil, recordedChoiceID: UUID? = nil, db: Database) throws
         -> GroupAttendancePreview {
         if session.requiresClearingOverlappingBooking {
             guard attendees == nil, guestCount == 0, useSmallerPackage == nil, !appliesPrepaidSession,
                   appliesPersonalSessionFor == nil, additionalOwnSessions.isEmpty, selfChargingMembers?.isEmpty != false,
-                  reassignPayerTo == nil, recordedChoiceID == nil else { throw AttendanceError.appointmentNotEligible }
+                  selfChargingDropIns?.isEmpty != false, reassignPayerTo == nil, recordedChoiceID == nil
+            else { throw AttendanceError.appointmentNotEligible }
         }
         let roster = session.roster
         let previous = session.review?.decision
@@ -341,7 +350,9 @@ extension PracticeStore {
            !AttendanceKind.noShow.canRecord(for: session.appointment.time, at: now()) {
             throw AttendanceError.noShowBeforeStart
         }
-        guard additionalOwnSessions.isSubset(of: (attendees ?? []).subtracting(roster.members.map(\.id))) else {
+        let attendingDropIns = (attendees ?? []).subtracting(roster.members.map(\.id))
+        guard additionalOwnSessions.isSubset(of: attendingDropIns),
+              selfChargingDropIns?.isSubset(of: attendingDropIns) != false else {
             throw AttendanceError.invalidEntry
         }
         guard selfChargingMembers?.isSubset(of: (attendees ?? []).intersection(roster.members.map(\.id))) != false,
@@ -359,6 +370,7 @@ extension PracticeStore {
                 selectedPackage: nil, smallerPackage: nil, selectedOwnerName: nil, appliesPrepaidSession: false,
                 appliesPersonalSessionFor: nil, useSmallerPackage: useSmallerPackage,
                 additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                selfChargingDropIns: selfChargingDropIns,
                 reassignPayerTo: nil, recordedChoiceID: nil)
         }
         let duration = session.appointment.time.duration
@@ -371,7 +383,8 @@ extension PracticeStore {
         if let payer, snapshot.conflictedProfileIDs.contains(payer) { throw PracticeRevisionConflict.client(payer) }
         let payments = groupAttendeePayments(attendees ?? [], in: session, snapshot: snapshot,
                                              applyingPersonalSessionFor: appliesPersonalSessionFor, additionalOwnSessions: additionalOwnSessions,
-                                             selfChargingMembers: selfChargingMembers, payerID: payer)
+                                             selfChargingMembers: selfChargingMembers, selfChargingDropIns: selfChargingDropIns,
+                                             payerID: payer)
         let noChargeGuests = min(previous?.noChargeGuestCount ?? 0, guestCount)
         let headcount = attendees.map { $0.count + guestCount - payments.count - noChargeGuests } ?? 0
         let keepsGroupPayment = !appliesPrepaidSession && (appliesPersonalSessionFor != nil ||
@@ -438,6 +451,7 @@ extension PracticeStore {
                                       appliesPrepaidSession: appliesPrepaidSession,
                                       appliesPersonalSessionFor: appliesPersonalSessionFor, useSmallerPackage: useSmallerPackage,
                                       additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
+                                      selfChargingDropIns: selfChargingDropIns,
                                       reassignPayerTo: nil, recordedChoiceID: nil)
     }
 
@@ -462,7 +476,8 @@ extension PracticeStore {
 
     private func groupAttendeePayments(_ attendees: Set<UUID>, in session: GroupAttendanceSession,
                                        snapshot: LedgerSnapshot, applyingPersonalSessionFor applying: UUID?,
-                                       additionalOwnSessions: Set<UUID>, selfChargingMembers: Set<UUID>?, payerID: UUID?)
+                                       additionalOwnSessions: Set<UUID>, selfChargingMembers: Set<UUID>?,
+                                       selfChargingDropIns: Set<UUID>?, payerID: UUID?)
         -> [UUID: GroupAttendeePayment] {
         let previous = session.review?.decision
         let ownSessions = Set(session.scheduledDropIns.compactMap { dropIn -> UUID? in
@@ -471,14 +486,14 @@ extension PracticeStore {
         }).union(additionalOwnSessions)
         return attendees.reduce(into: [:]) { payments, clientID in
             let recorded = previous?.attendeePayments[clientID]
+            let selfCharging = session.roster.members.contains { $0.id == clientID } ? selfChargingMembers : selfChargingDropIns
             if let applying, applying != clientID {
                 payments[clientID] = recorded
-            } else if let selfChargingMembers, session.roster.members.contains(where: { $0.id == clientID }),
-                      recorded != .noCharge, previous?.attendeeIDs.contains(clientID) != true ||
-                        (recorded != nil) != selfChargingMembers.contains(clientID) {
+            } else if let selfCharging, recorded != .noCharge, previous?.attendeeIDs.contains(clientID) != true ||
+                        (recorded != nil) != selfCharging.contains(clientID) {
                 if previous?.attendeeIDs.contains(clientID) != true && snapshot.noChargeClientIDs.contains(clientID) {
                     payments[clientID] = .noCharge
-                } else if selfChargingMembers.contains(clientID), clientID != payerID {
+                } else if selfCharging.contains(clientID), clientID != payerID {
                     payments[clientID] = personalSession(for: clientID, in: session, snapshot: snapshot)
                 }
             } else if previous?.attendeeIDs.contains(clientID) == true {

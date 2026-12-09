@@ -86,9 +86,15 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-- Mac and iPhone Day Calendar and Attendance chapters. Explain the check
-  beside the visit name, the count for multiple people including guests, and
-  the payment-due icon beside the name. In both Follow-up chapters, show how
+- Mac and iPhone Day Calendar and Attendance chapters. Show the far-right
+  circle for recording expected attendees, opening the panel to check who
+  came and who pays, and reopening saved attendance to correct it. Explain
+  the count for multiple people including guests and the payment-due icon.
+  Add a Day panel picture in each Attendance chapter showing a partial
+  group and a drop-in paying with their own sessions. Update iPhone Day
+  Calendar `ios-day-calendar-sample.png` and `ios-day-large-text.png`
+  to show the circle on an eligible and a recorded visit. In both
+  Follow-up chapters, show how
   to open **Review Payment…** directly from the visit’s Day actions.
 - Mac and iPhone Day Calendar chapters. Describe the padlock beside the
   visit name and the **Unlock Time** action. Update Mac

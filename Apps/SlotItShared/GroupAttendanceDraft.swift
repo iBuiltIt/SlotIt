@@ -2,7 +2,7 @@ import Foundation
 import SlotItDomain
 import SlotItStore
 
-struct PhoneGroupAttendanceDraft: Equatable {
+struct GroupAttendanceDraft: Equatable {
     static let maximumGuests = 1_000_000
 
     struct Selection: Equatable, Sendable {

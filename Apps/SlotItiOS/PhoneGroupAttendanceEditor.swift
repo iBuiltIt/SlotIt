@@ -15,7 +15,7 @@ struct PhoneGroupAttendanceEditor: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var context: Context?
-    @State private var draft: PhoneGroupAttendanceDraft?
+    @State private var draft: GroupAttendanceDraft?
     @State private var reviewed: Reviewed?
     @State private var setupRetry = 0
     @State private var reviewRefresh = 0
@@ -39,7 +39,7 @@ struct PhoneGroupAttendanceEditor: View {
     }
 
     private struct Request: Equatable {
-        let selection: PhoneGroupAttendanceDraft.Selection
+        let selection: GroupAttendanceDraft.Selection
         let refresh: Int
     }
 
@@ -195,7 +195,7 @@ struct PhoneGroupAttendanceEditor: View {
         return "Keep attendance for \(people.formatted(.list(type: .and)))"
     }
 
-    private func regularsSection(_ context: Context, draft: PhoneGroupAttendanceDraft) -> some View {
+    private func regularsSection(_ context: Context, draft: GroupAttendanceDraft) -> some View {
         let identities = phoneGroupIdentities(context.catalog.profiles)
         let session = context.session
         let saved = session.review?.decision
@@ -229,7 +229,7 @@ struct PhoneGroupAttendanceEditor: View {
         .disabled(!canChange)
     }
 
-    private func dropInsSection(_ context: Context, draft: PhoneGroupAttendanceDraft) -> some View {
+    private func dropInsSection(_ context: Context, draft: GroupAttendanceDraft) -> some View {
         let identities = phoneGroupIdentities(context.catalog.profiles)
         let session = context.session
         return Section("Drop-ins") {
@@ -256,7 +256,7 @@ struct PhoneGroupAttendanceEditor: View {
                         attendeeLabel("Guest", detail: nil, plannedAway: plannedAway)
                     }
                     .disabled(!draft.scheduledGuests.contains(planned.id) &&
-                              draft.guestCount >= PhoneGroupAttendanceDraft.maximumGuests)
+                              draft.guestCount >= GroupAttendanceDraft.maximumGuests)
                 }
             }
             ForEach(addedClients(context, draft: draft)) { client in
@@ -300,8 +300,8 @@ struct PhoneGroupAttendanceEditor: View {
     }
 
     @ViewBuilder
-    private func paymentSections(_ context: Context, draft: PhoneGroupAttendanceDraft) -> some View {
-        if PhoneGroupAttendanceDraft.isPlainSolo(draft, session: context.session) {
+    private func paymentSections(_ context: Context, draft: GroupAttendanceDraft) -> some View {
+        if GroupAttendanceDraft.isPlainSolo(draft, session: context.session) {
             Section {
                 Text("Add a drop-in, or close this editor and use Record Attendance for the solo visit.")
                     .foregroundStyle(.secondary)
@@ -368,17 +368,17 @@ struct PhoneGroupAttendanceEditor: View {
         })
     }
 
-    private func addedClients(_ context: Context, draft: PhoneGroupAttendanceDraft) -> [Client] {
+    private func addedClients(_ context: Context, draft: GroupAttendanceDraft) -> [Client] {
         draft.attendees.subtracting(excludedIDs(context.session)).map(context.client)
             .sorted { ($0.name, $0.id.uuidString) < ($1.name, $1.id.uuidString) }
     }
 
-    private func candidates(_ context: Context, draft: PhoneGroupAttendanceDraft) -> [Client] {
+    private func candidates(_ context: Context, draft: GroupAttendanceDraft) -> [Client] {
         let excluded = excludedIDs(context.session).union(draft.attendees)
         return context.catalog.profiles.map(\.client).filter { !excluded.contains($0.id) && !$0.hasProfileConflict }
     }
 
-    private func change(_ edit: (inout PhoneGroupAttendanceDraft) -> Void) {
+    private func change(_ edit: (inout GroupAttendanceDraft) -> Void) {
         guard canChange, var updated = draft else { return }
         edit(&updated)
         guard updated != draft else { return }
@@ -391,7 +391,7 @@ struct PhoneGroupAttendanceEditor: View {
         Binding(get: { value }, set: set)
     }
 
-    private func draftBinding(_ keyPath: WritableKeyPath<PhoneGroupAttendanceDraft, Bool>) -> Binding<Bool> {
+    private func draftBinding(_ keyPath: WritableKeyPath<GroupAttendanceDraft, Bool>) -> Binding<Bool> {
         Binding(get: { draft?[keyPath: keyPath] ?? false }, set: { enabled in
             change { $0[keyPath: keyPath] = enabled }
         })
@@ -404,7 +404,7 @@ struct PhoneGroupAttendanceEditor: View {
     }
 
     private func addDropIn(_ person: DropInPerson) {
-        if person == .guest, let draft, draft.guestCount >= PhoneGroupAttendanceDraft.maximumGuests {
+        if person == .guest, let draft, draft.guestCount >= GroupAttendanceDraft.maximumGuests {
             issue = Issue(message: "Remove a guest before adding another.")
             return
         }
@@ -420,7 +420,7 @@ struct PhoneGroupAttendanceEditor: View {
 
     private var request: Request? {
         guard !reviewingPayment, let context, let draft,
-              !PhoneGroupAttendanceDraft.isPlainSolo(draft, session: context.session) else { return nil }
+              !GroupAttendanceDraft.isPlainSolo(draft, session: context.session) else { return nil }
         return Request(selection: draft.selection(for: context.session), refresh: reviewRefresh)
     }
 
@@ -451,7 +451,7 @@ struct PhoneGroupAttendanceEditor: View {
             }
             guard !Task.isCancelled else { return }
             context = initial
-            draft = PhoneGroupAttendanceDraft(session: initial.session)
+            draft = GroupAttendanceDraft(session: initial.session)
             if startWithDropIn && !initial.session.requiresClearingOverlappingBooking { showingPicker = true }
         } catch {
             guard !Task.isCancelled else { return }

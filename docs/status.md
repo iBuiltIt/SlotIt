@@ -4,6 +4,17 @@ Updated 2026-12-09.
 
 ## Approved work
 
+- The owner approved Day attendance on Mac and iPhone. The circle records
+  the expected attendees directly for a straightforward visit. Open the
+  visit to change who came or who pays, then use the same circle to save.
+  The saved check reopens attendance for correction. On Mac with fake data,
+  one click recorded a solo visit, the panel corrected it to a no-show, and
+  the next card stayed aligned with its original time. A named drop-in’s
+  self-pay choice survived reopening the visit and relaunching the app.
+  Six focused shared tests passed for payer choices, cutoffs, stale
+  previews, and duplicate charges. Four iPhone simulator checks covered
+  one-tap solo attendance, no-show correction, a partial group and saved
+  drop-in payer, attendance cutoffs, and drag with an occupied drop.
 - The owner approved the compact Day and Client History pass on Mac and
   iPhone. History keeps the timing and shows repeat and lock icons by the
   date. **Charge Details** in the ellipsis menu holds forecasts and actual

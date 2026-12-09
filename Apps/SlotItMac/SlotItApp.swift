@@ -1849,18 +1849,38 @@ final class CalendarPractice {
                              id: UUID) throws -> GroupAttendanceSaveResult {
         let result = try store.saveGroupAttendance(preview, in: session, id: id)
         if case .recorded(let review) = result {
-            if session.standingVisit != nil { update(session.appointment, repeating: true) }
-            if review.blocksBookingEdit {
-                sharedAttendanceIDs.insert(session.id)
-                visitAttendance[session.id] = VisitAttendance(groupReview: review)
-            } else {
-                sharedAttendanceIDs.remove(session.id)
-                if !legacySoloAttendanceIDs.contains(session.id) { visitAttendance.removeValue(forKey: session.id) }
-            }
-            refreshGroupsAfterLedgerChange()
-            refreshPackageBalances()
+            showSavedGroupAttendance(review, session: session)
         }
         return result
+    }
+
+    private func showSavedGroupAttendance(_ review: GroupAttendanceReview, session: GroupAttendanceSession) {
+        if session.standingVisit != nil { update(session.appointment, repeating: true) }
+        if review.blocksBookingEdit {
+            sharedAttendanceIDs.insert(session.id)
+            visitAttendance[session.id] = VisitAttendance(groupReview: review)
+        } else {
+            sharedAttendanceIDs.remove(session.id)
+            if !legacySoloAttendanceIDs.contains(session.id) { visitAttendance.removeValue(forKey: session.id) }
+        }
+        refreshGroupsAfterLedgerChange()
+        refreshPackageBalances()
+    }
+
+    func showSavedDayAttendance(_ saved: DayAttendanceState.Saved, target: PlannedAttendeesTarget) {
+        switch saved {
+        case .group(let session, let review):
+            showSavedGroupAttendance(review, session: session)
+        case .solo(let appointment, let decision):
+            if case .proposal = target { update(appointment, repeating: true) }
+            if let decision {
+                showSavedAttendance(decision, for: appointment.id)
+            } else {
+                legacySoloAttendanceIDs.remove(appointment.id)
+                visitAttendance.removeValue(forKey: appointment.id)
+                refreshPackageBalances()
+            }
+        }
     }
 
     func saveGroupOverages(_ preview: GroupOveragePreview) throws {

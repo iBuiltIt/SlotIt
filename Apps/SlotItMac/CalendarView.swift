@@ -591,7 +591,7 @@ struct CalendarView: View {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
         }
-        return DayTimeline(day: interval, calendar: practice.calendar, hours: practice.hours, jump: $dayJump,
+        return DayTimeline(practice: practice, day: interval, calendar: practice.calendar, hours: practice.hours, jump: $dayJump,
                            appointments: appointments, confirmedIDs: practice.confirmedBookingIDs,
                            repeatingBookingIDs: practice.repeatingBookingIDs,
                            attendance: practice.visitAttendance, sharedAttendanceIDs: practice.sharedAttendanceIDs,
@@ -1023,6 +1023,7 @@ struct CalendarView: View {
 
 private struct DayTimeline: View {
     @Environment(\.tracksPayments) private var tracksPayments
+    let practice: CalendarPractice
     let day: DateInterval
     let calendar: Calendar
     let hours: PracticeHours
@@ -1087,6 +1088,8 @@ private struct DayTimeline: View {
     @State private var drag: AppointmentDrag?
     @State private var dragWasCancelled = false
     @State private var scroll = TimelineScroll()
+    @State private var dayAttendance = DayAttendanceState()
+    @State private var attendancePanelHeight: CGFloat = 0
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.requiresVerifiedSessionNoteEditing) private var requiresVerifiedNoteEditing
     @FocusState private var selectedID: UUID?
@@ -1097,6 +1100,17 @@ private struct DayTimeline: View {
 
     private enum CoordinateSpace { case viewport }
     private enum ScrollAnchor: Hashable { case visit(UUID) }
+
+    private struct AttendanceGap {
+        let top: CGFloat
+        let height: CGFloat
+
+        func display(_ y: CGFloat) -> CGFloat { y < top ? y : y + height }
+
+        func timeline(_ y: CGFloat) -> CGFloat {
+            y < top ? y : max(top, y - height)
+        }
+    }
 
     private struct AppointmentDrag {
         let appointment: Appointment
@@ -1153,6 +1167,9 @@ private struct DayTimeline: View {
         let timed = blackouts.filter { !$0.block.isAllDay }
         let allDay = blackouts.filter { $0.block.isAllDay }
         let cards = placements(in: bounds, timed: timed)
+        let expanded = cards.first { $0.id == dayAttendance.opened?.id }?.card
+        let expandedVisit = expanded.flatMap(attendanceVisit(for:))
+        let gap = expandedVisit == nil ? nil : expanded.map { attendanceGap(after: $0, cards: cards, bounds: bounds) }
         let unplaced = proposals.map(\.visit).filter { $0.time == nil }
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -1160,20 +1177,23 @@ private struct DayTimeline: View {
                     let width = max(0, geometry.size.width - labelWidth)
                     let blackoutLabelWidth = timed.isEmpty ? 0 : min(190, width * 0.30)
                     ZStack(alignment: .topLeading) {
-                        TimelineBackground(startMinute: { startMinute(at: $0, in: bounds) },
+                        TimelineBackground(startMinute: { startMinute(at: gap?.timeline($0) ?? $0, in: bounds) },
                                            newAppointment: newAppointment, openClients: openClients, blockTime: blockTime)
                             .contentShape(Rectangle())
-                            .onTapGesture { selectedID = nil }
+                            .onTapGesture {
+                                selectedID = nil
+                                dayAttendance.close()
+                            }
                             .accessibilityHidden(true)
                         ForEach(hourTicks(in: bounds), id: \.self) { tick in
                             let markerNearTick = showsNow && abs(position(of: now, from: tick)) < 12
                             hourLine(tick, showLabel: !markerNearTick)
-                                .offset(y: position(of: tick, from: bounds.start) - 8)
+                                .offset(y: displayPosition(of: tick, in: bounds, gap: gap) - 8)
                                 .allowsHitTesting(false)
                         }
                         ForEach(timed) { occurrence in
-                            let top = position(of: occurrence.interval.lowerBound, from: bounds.start)
-                            let height = position(of: occurrence.interval.upperBound, from: occurrence.interval.lowerBound)
+                            let top = displayPosition(of: occurrence.interval.lowerBound, in: bounds, gap: gap)
+                            let height = displayPosition(of: occurrence.interval.upperBound, in: bounds, gap: gap) - top
                             RoundedRectangle(cornerRadius: 5)
                                 .fill(CalendarBlackoutStyle.band)
                                 .frame(width: width, height: max(1, height))
@@ -1192,7 +1212,7 @@ private struct DayTimeline: View {
                             // Keep simultaneous lanes aligned. A clear card on the right can use the label space.
                             let canUseGutter = placement.lane == placement.laneCount - 1 && !placement.overlapsTimedBlock
                             let cardWidth = laneWidth + (canUseGutter ? gutter : 0)
-                            timelineCard(card, compact: height < 49, height: height, bounds: bounds)
+                            timelineCard(card, compact: height < 49, height: height, bounds: bounds, gap: gap, now: now)
                                 .frame(width: max(0, cardWidth - 5), height: height)
                                 .overlay {
                                     if selectedID == card.id {
@@ -1203,12 +1223,12 @@ private struct DayTimeline: View {
                                 }
                                 .opacity(preview?.target != nil && preview?.appointment.id == card.id ? 0.3 : 1)
                                 .padding(.leading, labelWidth + CGFloat(placement.lane) * laneWidth)
-                                .padding(.top, cardTop(card.time, in: bounds))
+                                .padding(.top, displayCardTop(card.time, in: bounds, gap: gap))
                                 .padding(.bottom, 36)
                         }
                         if showsNow {
                             CalendarCurrentTimeMarker(time: now.formatted(timeFormat), labelWidth: labelWidth)
-                                .offset(y: position(of: now, from: bounds.start) - CalendarCurrentTimeMarker.height / 2)
+                                .offset(y: displayPosition(of: now, in: bounds, gap: gap) - CalendarCurrentTimeMarker.height / 2)
                         }
                         if let preview, let target = preview.target {
                             let height = cardHeight(target, in: bounds)
@@ -1219,13 +1239,21 @@ private struct DayTimeline: View {
                             }
                                 .frame(width: width - 5, height: height)
                                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2) }
-                                .offset(x: labelWidth, y: position(of: target.start, from: bounds.start) + 2)
+                                .offset(x: labelWidth, y: displayCardTop(target, in: bounds, gap: gap))
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
+                        if let expanded, let expandedVisit, let gap {
+                            attendancePanel(expandedVisit, card: expanded, now: now)
+                                .frame(width: max(0, width - 5))
+                                .fixedSize(horizontal: false, vertical: true)
+                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { attendancePanelHeight = $0 }
+                                .offset(x: labelWidth, y: gap.top + 4)
+                                .zIndex(1)
+                        }
                     }
                 }
-                .frame(height: position(of: bounds.end, from: bounds.start) + 12)
+                .frame(height: position(of: bounds.end, from: bounds.start) + (gap?.height ?? 0) + 12)
                 .background {
                     TimelineScrollProbe(scroll: scroll)
                         .allowsHitTesting(false)
@@ -1287,7 +1315,7 @@ private struct DayTimeline: View {
         }
         .task(id: drag?.appointment.id) {
             guard let appointmentID = drag?.appointment.id else { return }
-            await scrollWhileDragging(appointmentID, in: bounds)
+            await scrollWhileDragging(appointmentID, in: bounds, gap: gap)
         }
         .task(id: request) {
             guard let request, request != .now || isToday,
@@ -1296,7 +1324,7 @@ private struct DayTimeline: View {
             case .visit(let id):
                 if let card = cards.first(where: { $0.id == id })?.card {
                     selectedID = id
-                    let top = cardTop(card.time, in: bounds)
+                    let top = displayCardTop(card.time, in: bounds, gap: gap)
                     scroll.reveal(top: top, height: cardHeight(card.time, in: bounds))
                 } else if unplaced.contains(where: { $0.id == id }) {
                     selectedID = id
@@ -1305,7 +1333,7 @@ private struct DayTimeline: View {
             case .now:
                 selectedID = nil
                 let target = min(bounds.end, max(bounds.start, now))
-                scroll.position(position(of: target, from: bounds.start), at: 1.0 / 3)
+                scroll.position(displayPosition(of: target, in: bounds, gap: gap), at: 1.0 / 3)
             }
             jump = nil
         }
@@ -1315,6 +1343,8 @@ private struct DayTimeline: View {
                 dragWasCancelled = false
             }
         }
+        .onChange(of: day.start) { dayAttendance.close() }
+        .onChange(of: practice.ledgerRevision) { dayAttendance.refreshed() }
         .onExitCommand(perform: cancelDrag)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window === scroll.anchor?.window {
@@ -1393,6 +1423,31 @@ private struct DayTimeline: View {
         position(of: max(time.start, bounds.start), from: bounds.start) + cardTopInset
     }
 
+    private func displayPosition(of date: Date, in bounds: DateInterval, gap: AttendanceGap?) -> CGFloat {
+        let y = position(of: date, from: bounds.start)
+        return gap?.display(y) ?? y
+    }
+
+    private func displayCardTop(_ time: AppointmentTime, in bounds: DateInterval, gap: AttendanceGap?) -> CGFloat {
+        let y = cardTop(time, in: bounds)
+        return gap?.display(y) ?? y
+    }
+
+    private func attendanceGap(after card: Card, cards: [Placement], bounds: DateInterval) -> AttendanceGap {
+        let start = cardTop(card.time, in: bounds)
+        var bottom = start + cardHeight(card.time, in: bounds)
+        // Keep cards in overlapping lanes whole before inserting the panel.
+        for placement in cards {
+            let other = placement.card
+            let top = cardTop(other.time, in: bounds)
+            guard top < bottom else { break }
+            bottom = max(bottom, top + cardHeight(other.time, in: bounds))
+        }
+        // An immediate next card starts at the same boundary as the next hour line.
+        let withinTimeline = min(position(of: bounds.end, from: bounds.start), bottom + 2)
+        return AttendanceGap(top: withinTimeline, height: attendancePanelHeight + 8)
+    }
+
     private func placements(in bounds: DateInterval, timed: [TrainerBlock.Occurrence]) -> [Placement] {
         var cards = appointments.map {
             Card(id: $0.id, client: $0.client, time: $0.time, appointment: $0,
@@ -1448,13 +1503,56 @@ private struct DayTimeline: View {
         .accessibilityHidden(true)
     }
 
-    private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval) -> some View {
+    private func attendanceVisit(for card: Card) -> DayAttendanceVisit? {
+        let outcome = attendance[card.id]
+        guard !soloAttendanceTrial.isScoped, soloAttendanceTrialActions[card.id] == nil,
+              !card.isPaused, card.proposalIssue == nil, !conflictIDs.contains(card.id),
+              !conflictedPlans.contains(card.id), !attendeePlansUnavailable,
+              !attendanceMoveReviews.contains(card.id), !prepaidSessionReviews.contains(card.id),
+              !soloAttendanceReviews.contains(card.id), outcome?.status != .needsReview,
+              outcome?.status != .paymentConflict
+        else { return nil }
+        let target: PlannedAttendeesTarget
+        if let proposal = card.proposal { target = .proposal(proposal) }
+        else if let appointment = card.appointment { target = .booking(appointment) }
+        else { return nil }
+        return DayAttendanceVisit(target: target, time: card.time, recordedCount: outcome?.attendedCount,
+                                  reviewsRoster: plannedVisitIDs.contains(card.id))
+    }
+
+    private func attendancePanel(_ visit: DayAttendanceVisit, card: Card, now: Date) -> some View {
+        let canEdit = visit.recordedCount == nil &&
+            (!confirmedIDs.contains(card.id) || isRepeating(card) || visit.time.start > now)
+        return DayAttendancePanel(visit: visit, state: dayAttendance, store: practice.store, now: now,
+            openClient: { openVisitClient($0, visit.id) },
+            editVisit: canEdit ? {
+                if let proposal = card.proposal { editOccurrence(proposal) }
+                else if let appointment = card.appointment { edit(appointment) }
+            } : nil,
+            plannedAttendees: visit.recordedCount == nil ? {
+                openPlannedAttendees(visit.target, card.proposal?.slot)
+            } : nil,
+            editNote: sessionNotes != nil && canEditNote(for: card) ? { openNote(noteRequest(for: card)) } : nil)
+            .background(.background, in: RoundedRectangle(cornerRadius: 7))
+            .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(.quaternary) }
+            .id(visit.id)
+    }
+
+    private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval,
+                              gap: AttendanceGap?, now: Date) -> some View {
         let appointment = card.appointment ?? Appointment(id: card.id, client: card.client, time: card.time, group: card.roster)
         return bookingSurface(for: card) {
             HStack(spacing: 0) {
-                bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds)
+                bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds, gap: gap)
                 noteButtons(for: card)
                 if appointment.group == nil { referenceButtons(for: card.client.id) }
+                if let visit = attendanceVisit(for: card) {
+                    DayAttendanceCircle(visit: visit, state: dayAttendance, now: now) {
+                        dayAttendance.press(visit, store: practice.store, now: .now) {
+                            practice.showSavedDayAttendance($0, target: visit.target)
+                        }
+                    }
+                }
             }
         }
     }
@@ -1474,7 +1572,7 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func bookedCardContent(_ card: Card, appointment: Appointment, compact: Bool, height: CGFloat,
-                                   bounds: DateInterval) -> some View {
+                                   bounds: DateInterval, gap: AttendanceGap?) -> some View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
         let scheduleConflict = conflictIDs.contains(card.id)
@@ -1483,6 +1581,12 @@ private struct DayTimeline: View {
         let canOpenEditor = !scheduleConflict && outcome == nil &&
             (canEdit || repeats || card.isPaused || appointment.time.start > .now)
         let canDelete = !scheduleConflict && (outcome == nil || repeats)
+        let select = {
+            selectedID = card.id
+            if let visit = attendanceVisit(for: card) {
+                dayAttendance.toggle(visit, store: practice.store, now: .now)
+            }
+        }
         let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
         let editDate = {
             selectedID = card.id
@@ -1499,25 +1603,25 @@ private struct DayTimeline: View {
         }
         selectableFace(card, deletion: remove) {
             let face = bookedFace(card: card, compact: compact,
-                                  confirmed: confirmed, outcome: outcome)
+                                  confirmed: confirmed, outcome: outcome, showsAttendanceMark: attendanceVisit(for: card) == nil)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
             if canEdit {
-                face.gesture(dragGesture(for: appointment, bounds: bounds) { target in
+                face.gesture(dragGesture(for: appointment, bounds: bounds, gap: gap) { target in
                     if let visit = card.proposal { moveOccurrence(visit, target) }
                     else { move(appointment, target) }
                 }.exclusively(before:
                     TapGesture(count: 2).onEnded { editDate() }
-                        .exclusively(before: TapGesture().onEnded { selectedID = card.id })
+                        .exclusively(before: TapGesture().onEnded { select() })
                 ))
             } else if scheduleConflict {
                 face.gesture(TapGesture(count: 2).onEnded { reviewConflict(.booking(card.id)) }
-                    .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
+                    .exclusively(before: TapGesture().onEnded { select() }))
             } else if canOpenEditor {
                 face.gesture(TapGesture(count: 2).onEnded { editDate() }
                     .exclusively(before: TapGesture().onEnded { selectedID = card.id }))
             } else {
-                face.onTapGesture { selectedID = card.id }
+                face.onTapGesture { select() }
             }
         }
         .onKeyPress(.return) {
@@ -1532,7 +1636,7 @@ private struct DayTimeline: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: confirmed, outcome: outcome))
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
-        .accessibilityAction { selectedID = card.id }
+        .accessibilityAction { select() }
         .accessibilityActions {
             noteAction(for: card)
             visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
@@ -1798,12 +1902,12 @@ private struct DayTimeline: View {
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,
-                            outcome: VisitAttendance? = nil) -> some View {
+                            outcome: VisitAttendance? = nil, showsAttendanceMark: Bool = true) -> some View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
             if isRepeating(card) { CalendarRepeatIcon() }
             cardDetails(name: card.name, status: bookingStatusLabels(for: card, outcome: outcome), time: card.time,
-                        compact: compact, locked: confirmed, attendedCount: outcome?.attendedCount ?? 0,
+                        compact: compact, locked: confirmed, attendedCount: showsAttendanceMark ? outcome?.attendedCount ?? 0 : 0,
                         paymentDue: tracksPayments && outcome?.hasPaymentIssue == true,
                         away: outcome == nil ? awayNames(card.id, card.roster) : nil)
             Spacer(minLength: 0)
@@ -1918,7 +2022,7 @@ private struct DayTimeline: View {
         "\(time.start.formatted(timeFormat)) – \(time.end.formatted(timeFormat))"
     }
 
-    private func dragGesture(for appointment: Appointment, bounds: DateInterval,
+    private func dragGesture(for appointment: Appointment, bounds: DateInterval, gap: AttendanceGap?,
                              apply: @escaping (AppointmentTime) -> Void) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .named(CoordinateSpace.viewport))
             .updating($dragGestureActive) { _, active, _ in active = true }
@@ -1932,14 +2036,14 @@ private struct DayTimeline: View {
                 guard var current else { return }
                 current.location = value.location
                 scroll.revealEdge(at: value.location)
-                current.target = dropTarget(for: current, in: bounds)
+                current.target = dropTarget(for: current, in: bounds, gap: gap)
                 drag = current
             }
             .onEnded { value in
                 guard var current = drag, current.appointment.id == appointment.id else { return }
                 drag = nil
                 current.location = value.location
-                if let target = dropTarget(for: current, in: bounds),
+                if let target = dropTarget(for: current, in: bounds, gap: gap),
                    target != appointment.time {
                     apply(target)
                 }
@@ -1952,10 +2056,10 @@ private struct DayTimeline: View {
         drag = nil
     }
 
-    private func scrollWhileDragging(_ appointmentID: UUID, in bounds: DateInterval) async {
+    private func scrollWhileDragging(_ appointmentID: UUID, in bounds: DateInterval, gap: AttendanceGap?) async {
         while !Task.isCancelled, let current = drag, current.appointment.id == appointmentID {
             scroll.revealEdge(at: current.location)
-            let target = dropTarget(for: current, in: bounds)
+            let target = dropTarget(for: current, in: bounds, gap: gap)
             if current.target != target { drag?.target = target }
             do {
                 try await Task.sleep(for: .milliseconds(16))
@@ -1965,9 +2069,12 @@ private struct DayTimeline: View {
         }
     }
 
-    private func dropTarget(for drag: AppointmentDrag, in bounds: DateInterval) -> AppointmentTime? {
+    private func dropTarget(for drag: AppointmentDrag, in bounds: DateInterval, gap: AttendanceGap?) -> AppointmentTime? {
+        let original = position(of: drag.appointment.time.start, from: bounds.start)
+        let visual = (gap?.display(original) ?? original) + drag.translation(at: scroll.offset)
+        let translated = (gap?.timeline(visual) ?? visual) - original
         guard scroll.contains(drag.location),
-              let target = dropTime(for: drag.appointment, translation: drag.translation(at: scroll.offset), in: bounds),
+              let target = dropTime(for: drag.appointment, translation: translated, in: bounds),
               bounds.start <= target.start, target.start < bounds.end else { return nil }
         return target
     }

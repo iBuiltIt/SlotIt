@@ -110,8 +110,13 @@ data, backend paths, and native conflict reviews for those records.
 
 - Day allows **Attended** 15 minutes before the start. **No-show**, including
   saving a group with nobody present, becomes available at the start.
-  Day shows recorded attendance as a check beside the visit name, with
-  the actual headcount for multiple attendees, including guests.
+  The attendance circle at the right of a visit records the expected
+  attendees on an eligible visit with a straightforward roster. If the
+  visit has a drop-in or someone planned away, the circle opens the visit
+  panel to review the roster first. Opening the panel creates no outcome.
+  With the panel open, the circle saves the checked attendees and their
+  payment choices together. The saved check opens the panel for corrections.
+  Day shows the actual headcount for multiple attendees, including guests.
   **Needs Attention** shows missing attendance after the end of a dated
   visit. An elapsed unbooked repeat has no finished visit to reconcile.
   Validate early outcomes at their saved action time during replay.
@@ -122,6 +127,8 @@ data, backend paths, and native conflict reviews for those records.
   Use the exact headcount when eligible, otherwise the smallest eligible
   higher headcount, then the oldest eligible purchase for that shape.
   Keep attendance and show **Needs Payment** when credit is unavailable.
+  A drop-in payer choice made while recording attendance applies to that
+  outcome and leaves the attendee plan intact.
 - **Track payments** defaults on and follows the workspace through sync and
   backup. With it off, pricing is optional, group roster size is independent
   of pricing capacity, and new outcomes are free. An unresolved switch

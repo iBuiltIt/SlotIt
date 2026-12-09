@@ -2041,6 +2041,47 @@ func settlingGroupPaymentBeforeTheScheduledEnd(usesSmallerPackage: Bool) throws 
     } == 1)
 }
 
+@Test func attendanceCanOverrideAPlannedDropInPayerAndCorrectItWithoutChangingThePlan() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-31")
+    let solo = GroupPackage(duration: 60, people: 1)
+    let pair = GroupPackage(duration: 60, people: 2)
+    try practice.setPricing(in: store, plans: [
+        .init(id: practice.plan.id, name: practice.plan.name, prices: [
+            .init(duration: 60, people: 1, cents: 7_500), .init(duration: 60, people: 2, cents: 10_000),
+        ]),
+    ])
+    let host = try store.addClient(name: "Robin Example")
+    let dropIn = try store.addClient(name: "Meghan Example")
+    let time = try practice.time("2026-11-30")
+    for (client, package) in [(host, pair), (dropIn, solo)] {
+        let quote = try #require(try store.groupPurchaseOffer(for: client.id).quote(package, sessions: 1, date: time.civilDate))
+        try store.recordGroupPurchase(quote, for: client.id)
+    }
+    let booking = try store.book(clientID: host.id, at: time)
+    let plan = try store.reviewPlannedAttendees(for: .booking(booking))
+    let guest = PlannedDropIn(person: .client(dropIn.id), usesOwnSessions: true)
+    try store.savePlannedAttendees([], oneTimeDropIns: [guest], review: plan, id: UUID())
+
+    let attendees: Set<UUID> = [host.id, dropIn.id]
+    let session = try store.groupAttendanceSession(for: booking)
+    let hostPays = try store.previewGroupAttendance(attendees, selfChargingDropIns: [], in: session)
+    #expect(hostPays.operation.decision?.attendeePayments.isEmpty == true)
+    let initialID = UUID()
+    let saved = try store.saveGroupAttendance(hostPays, in: session, id: initialID)
+    #expect(try store.saveGroupAttendance(hostPays, in: session, id: initialID) == saved)
+    #expect(try store.soloPackages(clientID: host.id).balances[pair] == 0)
+    #expect(try store.soloPackages(clientID: dropIn.id).balances[solo] == 1)
+
+    let recorded = try store.groupAttendanceSession(for: booking)
+    let selfPay = try store.previewGroupAttendance(attendees, selfChargingDropIns: [dropIn.id], in: recorded)
+    #expect(selfPay.operation.decision?.attendeePayments[dropIn.id]?.purchaseID != nil)
+    _ = try store.saveGroupAttendance(selfPay, in: recorded)
+    #expect(try store.groupAttendanceSession(for: booking).scheduledDropIns == [guest])
+    #expect(try store.soloPackages(clientID: dropIn.id).balances[solo] == 0)
+    #expect(try store.groupAttendanceReviews()[booking.id]?.decision?.attendeeIDs == attendees)
+}
+
 @Test func replayedGroupAttendanceKeepsCompetingLastCreditClaimsForReview() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-15")
