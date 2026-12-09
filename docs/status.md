@@ -33,6 +33,9 @@ Updated 2026-12-09.
 
 ## Verification that affects current work
 
+- On the iPhone 13, **Needs Attention** wraps at the largest accessibility
+  text size. Switching to **Scheduled** and back worked at that size, and
+  the History picker stayed on one line at the phone's original text size.
 - Routine command-line builds use the [managed build cache](building.md#build-storage).
   Its 20 GiB budget covers rebuildable output and excludes release archives,
   debug symbols, and backup exports.

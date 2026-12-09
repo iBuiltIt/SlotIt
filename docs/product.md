@@ -149,6 +149,8 @@ data, backend paths, and native conflict reviews for those records.
 
 ## History, attention, and safe editing
 
+- At larger accessibility text sizes, the selected iPhone History filter
+  wraps as needed.
 - A client's Session Log answers who attended, when, and whose balance was
   charged. Named drop-ins get their own entry. The recorded payer sees
   unpaid and overage reviews even after ownership changes. Overview keeps

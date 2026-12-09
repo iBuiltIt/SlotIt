@@ -25,6 +25,7 @@ struct PhoneClientHistoryView: View {
     let didChangeAttention: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.phoneClientSyncNow) private var syncNow
     @Environment(\.phoneWorkspaceRevision) private var workspaceRevision
     @Environment(\.phoneWorkspaceNavigation) private var navigation
@@ -264,13 +265,49 @@ struct PhoneClientHistoryView: View {
         return nil
     }
 
+    private var filterPicker: some View {
+        Picker("Show sessions", selection: $reading.filter) {
+            ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+    }
+
+    private var filterControl: some View {
+        Group {
+            if textSize.isAccessibilitySize {
+                Menu {
+                    filterPicker.pickerStyle(.inline).labelsHidden()
+                } label: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Show sessions").foregroundStyle(.primary)
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Text(filter.rawValue)
+                                .lineLimit(nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "chevron.up.chevron.down")
+                                .font(.callout.weight(.medium))
+                                .accessibilityHidden(true)
+                        }
+                        .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .accessibilityLabel("Show sessions")
+                .accessibilityValue(filter.rawValue)
+            } else {
+                filterPicker
+            }
+        }
+        .accessibilityIdentifier("session-log-filter")
+    }
+
     private func historyList(asOf now: Date) -> some View {
         List {
             Section {
-                Picker("Show sessions", selection: $reading.filter) {
-                    ForEach(Filter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                }
-                .accessibilityIdentifier("session-log-filter")
+                filterControl
                 if showsBilling, let balance {
                     LabeledContent("Sessions left", value: phoneSessionCount(balance.remainingQuarterUnits))
                 }
