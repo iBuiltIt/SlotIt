@@ -145,8 +145,12 @@ data, backend paths, and native conflict reviews for those records.
   account. An unresolved issue wakes on the selected calendar-local date.
   Sleep and wake preserve the visit, outcome, and balance.
 - A note belongs to one dated visit and moves with it. Clearing is a saved
-  revision. The previous-note preview skips cancellations and no-shows.
-  An intervening eligible visit without a note stops the preview.
+  revision. A saved note is immediately available from the next eligible
+  visit, even before the visit with the note starts or attendance is saved.
+  The preview skips cancellations and no-shows. An intervening eligible
+  visit without a note stops the preview. Offer **Compare Note Versions** in
+  **Review Sync Issues** when different saved versions need a choice,
+  including an edit competing with a cleared note.
 - Revalidate pending edits and review choices against the current revision.
   Cancel discards a draft. Undo and Redo save new edits while the checked
   change is still valid and preserve unrelated peer edits. On iPhone,

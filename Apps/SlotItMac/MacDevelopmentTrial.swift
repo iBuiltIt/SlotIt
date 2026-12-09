@@ -31,7 +31,8 @@ struct MacDevelopmentTrial: View {
     @State private var showingSyncIssues = false
     @State private var pricingReview: PricingReview?
     @State private var selectedProfile: Client?
-    @State private var selectedBooking: PracticeSyncIssues.Booking?
+    @State private var selectedBooking: PracticeSyncIssues.Visit?
+    @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var reverifiedThisActivation = false
     @State private var pendingActivationSync: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
@@ -267,6 +268,7 @@ struct MacDevelopmentTrial: View {
         pricingReview = nil
         selectedProfile = nil
         selectedBooking = nil
+        noteComparison = nil
         restoreReview = nil
     }
 
@@ -314,10 +316,16 @@ struct MacDevelopmentTrial: View {
                         .disabled(!canReview())
                 }
                 ForEach(syncIssues.bookings) { booking in
-                    let date = booking.time.start.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
-                                                                            timeZone: booking.time.zone))
-                    Button("Review Booking for \(booking.name), \(date)…") { selectedBooking = booking }
+                    Button("Review Booking for \(booking.name), \(booking.dateLabel)…") { selectedBooking = booking }
                         .disabled(!canReview())
+                }
+                ForEach(syncIssues.notes) { note in
+                    Button("Compare Note Versions for \(note.name), \(note.dateLabel)…") {
+                        guard canReview(), let access = noteComparisonAccess else { return }
+                        noteComparison = SessionNoteComparisonRequest(id: note.id, access: access)
+                    }
+                    .accessibilityIdentifier("compare-note-versions")
+                    .disabled(!canReview())
                 }
                 if let review = syncIssues.pricing {
                     Button("Review Pricing Conflict…") { pricingReview = PricingReview(review: review, binding: binding) }
@@ -353,6 +361,7 @@ struct MacDevelopmentTrial: View {
             BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: booking.id,
                                   writesEnabled: canReview, onResolved: didSave)
         }
+        .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
         .sheet(item: $pricingReview) { selection in
             SessionPricingConflictComparison(review: selection.review, store: practice.store, binding: selection.binding,
                                              isAvailable: canReview) {

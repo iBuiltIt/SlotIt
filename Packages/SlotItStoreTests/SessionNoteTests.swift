@@ -41,10 +41,28 @@ import Testing
     #expect(both.previous[last.id]?.text == note)
     let afterLast = try #require(try slot.visit(on: practice.time("2026-12-07").start))
     let future = try store.calendarSessionNotes(for: [], proposals: [afterLast])
-    #expect(future.previous[afterLast.id] == nil)
-    #expect(future.refreshAt == last.time.end)
-    let afterSession = try practice.open(asOf: "2026-12-01")
-    #expect(try afterSession.calendarSessionNotes(for: [], proposals: [afterLast]).previous[afterLast.id]?.text == "Warm-up adjusted")
+    #expect(future.previous[afterLast.id]?.text == "Warm-up adjusted")
+}
+
+@Test func aOneOffNoteImmediatelyAppearsOnTheFirstBookedRepeat() async throws {
+    let practice = NotePractice()
+    let store = try practice.open(asOf: "2026-11-16")
+    let now = try practice.time("2026-11-16").start
+    let reader = try PracticeReader(url: practice.url, now: { now })
+    let client = try store.addClient(name: "Jamie Example")
+    let first = try store.book(clientID: client.id, at: practice.time("2026-11-16"))
+    let repeatVisit = try store.bookRepeatingAppointment(clientID: client.id,
+                                                        startingAt: practice.time("2026-11-23")).firstVisit
+    let before = try await reader.read { try $0.calendarSessionNotes(for: [repeatVisit], proposals: []) }
+    #expect(before.previous[repeatVisit.id] == nil)
+
+    let text = "Ask how the foot feels."
+    try store.saveSessionNote(text, for: first.id, expectedRevisionID: nil)
+    let after = try await reader.read { try $0.calendarSessionNotes(for: [repeatVisit], proposals: []) }
+    #expect(after.previous[repeatVisit.id]?.text == text)
+    #expect(after.previous[repeatVisit.id]?.time == first.time)
+    #expect(after.current[repeatVisit.id] == nil)
+    #expect(try store.attendanceReview(appointmentID: first.id).decision == nil)
 }
 
 @Test func sessionNotesPersistAcrossMovesAndStaleSavesKeepTheNewerNote() throws {

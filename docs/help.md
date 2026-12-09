@@ -86,4 +86,7 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-No open Help work.
+- Mac and iPhone Attendance chapters. Explain that saving the note makes it
+  available from the next eligible visit immediately. Update the steps for
+  **Compare Note Versions** to start in **Review Sync Issues** and choose the
+  affected client and visit date.

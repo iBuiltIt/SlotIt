@@ -21,7 +21,6 @@ struct DayView: View {
     @State private var note: NoteSheet?
     @State private var checkedDevelopmentNoteDraft = false
     @State private var previousNote: PreviousNoteSheet?
-    @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var visitSheet: VisitSheet?
     @State private var lastAttendeePlans: DayAttendeePlans?
     @State private var scopedRecurringGuestVisits: Set<UUID> = []
@@ -224,7 +223,6 @@ struct DayView: View {
                                    developmentAccess: sheet.access, didSave: didEdit)
         }
         .sheet(item: $previousNote) { PhonePreviousSessionNoteView(note: $0.note) }
-        .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
         .sheet(item: $visitSheet) { sheet in visitEditor(sheet.kind) }
         .sheet(item: $scheduleSheet) { sheet in scheduleEditor(sheet.kind) }
         .confirmSkippedBlackoutRestore($skippedBlackout) { occurrence in
@@ -468,13 +466,6 @@ struct DayView: View {
                      isRepeating: repeating, isLocked: locked) {
                 if let connectedAccess {
                     trialAttendanceActions(for: booking, access: connectedAccess)
-                }
-                if let access = noteComparisonAccess, access.isAvailable() {
-                    Button("Compare Note Versions…") {
-                        guard access.isAvailable() else { return }
-                        noteComparison = SessionNoteComparisonRequest(id: booking.id, access: access)
-                    }
-                    .accessibilityIdentifier("compare-note-versions")
                 }
                 if moveNeedsReview, let access = attendanceMoveTrialAccess {
                     Button("Review Moved Visit…") {

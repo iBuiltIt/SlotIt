@@ -239,6 +239,7 @@ import Testing
         let before = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
         if newestFirst {
             #expect(before.status == .unavailable(.missingPredecessors([branchID])))
+            #expect(try receiver.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
         } else if case .choices(let notes) = before.status {
             #expect(Set(notes.map(\.revisionID)) == [leftID, branchID])
         } else {
@@ -267,6 +268,7 @@ import Testing
         let empty = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
         #expect(empty.status == .noConflict)
         #expect(empty.visibleNote == nil)
+        #expect(try receiver.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
 
         let first = try PracticeSessionNoteSyncWire(visitID: visit.id, predecessorID: nil, body: "One first note")
             .entry(id: UUID(), binding: fixture.binding)
@@ -277,6 +279,7 @@ import Testing
         #expect(review.visibleNote == nil)
         guard case .choices(let notes) = review.status else { Issue.record("Expected both first notes"); return }
         #expect(Set(notes.map(\.revisionID)) == [first.operation.id, second.operation.id])
+        #expect(try receiver.reviewableSessionNoteConflictVisitIDs(for: fixture.binding) == [visit.id])
     }
 
     @Test func noteReviewRefusesDifferentAccountsAndStaleGenerations() throws {
@@ -303,6 +306,7 @@ import Testing
         let blocked = try receiver.reviewSessionNoteConflict(for: visit.id, binding: fixture.binding)
         #expect(blocked.status == .unavailable(.quarantined))
         #expect(blocked.visibleNote == common)
+        #expect(try receiver.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
 
         let olderReader = try fixture.peer()
         let recordType = "session-note-revision-v2"

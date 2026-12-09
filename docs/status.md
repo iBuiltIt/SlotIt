@@ -38,6 +38,11 @@ Updated 2026-12-08.
   The local Mac walkthrough, iPhone simulator, and shared tests cover
   settling a group visit before its scheduled end. Verify this workflow on
   matching TestFlight installs of 0.1 (4).
+- Signed Mac and iPhone 13 verification showed a one-off note on the first
+  repeat before the one-off started or attendance was saved. Two edits to
+  that note appeared in **Review Sync Issues** on both devices after the
+  iPhone reconnected from simulated offline. The choice saved on iPhone
+  cleared the issue on both, and Mac showed the chosen text after **Sync Now**.
 - The signed Mac stopped at account verification on cold launch with its
   iCloud transport simulated offline. Account switching, mixed builds,
   passive and cellular timing, a peer returning during restore, and

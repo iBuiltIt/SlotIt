@@ -15,14 +15,19 @@ struct RecurringAttendeeStopInventoryAccess: Sendable {
 }
 
 struct PracticeSyncIssues: Sendable {
-    struct Booking: Identifiable, Sendable {
+    struct Visit: Identifiable, Sendable {
         let id: UUID
         let name: String
         let time: AppointmentTime
+
+        var dateLabel: String {
+            time.start.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, timeZone: time.zone))
+        }
     }
 
     var profiles: [Client] = []
-    var bookings: [Booking] = []
+    var bookings: [Visit] = []
+    var notes: [Visit] = []
     var pricing: SessionPricingConflictReview?
     var hasEndDates = false
     var hasCalendar = false
@@ -31,7 +36,7 @@ struct PracticeSyncIssues: Sendable {
     var hasGroupOwnership = false
 
     var hasReview: Bool {
-        !profiles.isEmpty || !bookings.isEmpty || pricing != nil || hasEndDates
+        !profiles.isEmpty || !bookings.isEmpty || !notes.isEmpty || pricing != nil || hasEndDates
             || hasCalendar || hasBilling || hasAssignments || hasGroupOwnership
     }
 
@@ -39,12 +44,18 @@ struct PracticeSyncIssues: Sendable {
         let billing = try store.billingPolicyReviewSubjects()
         let clients = try store.clients()
         let names = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0.name) })
-        let bookings = try store.bookingStates().compactMap { booking -> Booking? in
+        let states = try store.bookingStates()
+        let bookings = states.compactMap { booking -> Visit? in
             guard booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty,
                   let time = booking.occupiedTimes.min(by: { $0.start < $1.start }) else { return nil }
-            return Booking(id: booking.id, name: booking.group?.name ?? names[booking.clientID] ?? "Booked visit", time: time)
+            return Visit(id: booking.id, name: booking.group?.name ?? names[booking.clientID] ?? "Booked visit", time: time)
         }.sorted { $0.time.start < $1.time.start }
-        return try Self(profiles: clients.filter(\.hasProfileConflict), bookings: bookings,
+        let noteIDs = try store.reviewableSessionNoteConflictVisitIDs(for: binding)
+        let notes = states.compactMap { booking -> Visit? in
+            guard noteIDs.contains(booking.id), let time = booking.time ?? booking.heads.first?.time else { return nil }
+            return Visit(id: booking.id, name: booking.group?.name ?? names[booking.clientID] ?? "Booked visit", time: time)
+        }.sorted { $0.time.start < $1.time.start }
+        return try Self(profiles: clients.filter(\.hasProfileConflict), bookings: bookings, notes: notes,
             pricing: store.reviewSessionPricingConflict(),
             hasEndDates: store.unresolvedRecurringAttendeeStops(binding: binding).contains {
                     $0.review.status != .waitingForDependencies

@@ -32,7 +32,8 @@ struct PhoneDevelopmentTrial: View {
     @State private var canCreatePractice = false
     @State private var syncIssues = PracticeSyncIssues()
     @State private var selectedProfile: Client?
-    @State private var selectedBooking: PracticeSyncIssues.Booking?
+    @State private var selectedBooking: PracticeSyncIssues.Visit?
+    @State private var noteComparison: SessionNoteComparisonRequest?
     @State private var showingPricingIssue = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -89,6 +90,7 @@ struct PhoneDevelopmentTrial: View {
             preservedWork = nil
             selectedProfile = nil
             selectedBooking = nil
+            noteComparison = nil
             showingPricingIssue = false
             showingPreservedWork = false
             showingRecurringEndDates = false
@@ -246,6 +248,7 @@ struct PhoneDevelopmentTrial: View {
             showingRecurringEndDates = false
             selectedProfile = nil
             selectedBooking = nil
+            noteComparison = nil
             showingPricingIssue = false
             syncIssues = PracticeSyncIssues()
             navigation = PhoneWorkspaceNavigation()
@@ -456,11 +459,24 @@ struct PhoneDevelopmentTrial: View {
                     } label: {
                         VStack(alignment: .leading) {
                             Text(booking.name)
-                            Text(booking.time.start.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened,
-                                                                                timeZone: booking.time.zone)))
+                            Text(booking.dateLabel)
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
                     }
+                    .disabled(!canReview())
+                }
+                ForEach(syncIssues.notes) { note in
+                    Button {
+                        guard canReview(), let access = sync.noteComparisonAccess(in: practice.store, reader: practice.reader,
+                                                                                  foreground: { canEditWorkspace }) else { return }
+                        noteComparison = SessionNoteComparisonRequest(id: note.id, access: access)
+                    } label: {
+                        VStack(alignment: .leading) {
+                            Text("Compare Note Versions")
+                            Text("\(note.name), \(note.dateLabel)").font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("compare-note-versions")
                     .disabled(!canReview())
                 }
                 if syncIssues.pricing != nil {
@@ -492,6 +508,7 @@ struct PhoneDevelopmentTrial: View {
                 BookingConflictReview(store: practice.store, reader: practice.reader, bookingID: booking.id,
                                       writesEnabled: canReview, onResolved: localEdit)
             }
+            .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
             .sheet(isPresented: $showingPricingIssue) {
                 if let pricing = syncIssues.pricing {
                     SessionPricingConflictComparison(review: pricing, store: practice.store, binding: binding,

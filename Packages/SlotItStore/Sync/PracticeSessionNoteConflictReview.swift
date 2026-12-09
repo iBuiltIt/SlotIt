@@ -23,6 +23,18 @@ public struct SessionNoteConflictReviewState: Equatable, Sendable {
 }
 
 extension PracticeStore {
+    public func reviewableSessionNoteConflictVisitIDs(for binding: PracticeSyncBinding) throws -> Set<UUID> {
+        try db.read { db in
+            try PracticeBookingSync.requireBinding(binding, in: db)
+            let candidates = try PracticeSessionNoteSyncInbox.conflictedVisits(for: binding, in: db)
+            return try candidates.filter { visitID in
+                let review = try PracticeSessionNoteConflictReader(visitID: visitID, binding: binding).read(in: db)
+                guard case .choices(let versions) = review.status else { return false }
+                return Set(versions.map(\.text)).count > 1
+            }
+        }
+    }
+
     public func reviewSessionNoteConflict(for visitID: UUID, binding: PracticeSyncBinding) throws -> SessionNoteConflictReviewState {
         try db.read { db in
             try PracticeBookingSync.requireBinding(binding, in: db)

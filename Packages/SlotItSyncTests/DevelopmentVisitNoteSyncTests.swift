@@ -34,6 +34,7 @@ struct DevelopmentVisitNoteSyncTests {
         #expect(proof.body == body)
         for peer in [first, second] {
             #expect(try peer.store.sessionNoteSyncConflictVisitIDs(for: fixture.binding).isEmpty)
+            #expect(try peer.store.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
             #expect(try visibleNote(for: visit, in: peer.store)?.revisionID == merged.operation.id)
         }
         #expect(try await fixture.upload(first) == firstDecision)
@@ -66,6 +67,7 @@ struct DevelopmentVisitNoteSyncTests {
         #expect(try await fixture.upload(author) == pendingRoot)
         try await fixture.fetch([original.revisionID], on: peer)
         #expect(try visibleNote(for: visit, in: peer.store) == original)
+        #expect(try peer.store.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
 
         try author.store.saveSessionNote("Edited on the first device", for: visit.id, expectedRevisionID: original.revisionID)
         try peer.store.saveSessionNote("", for: visit.id, expectedRevisionID: original.revisionID)
@@ -86,6 +88,7 @@ struct DevelopmentVisitNoteSyncTests {
             }
             #expect(Set(choices.map(\.revisionID)) == heads)
             #expect(try destination.store.sessionNoteSyncConflictVisitIDs(for: fixture.binding) == [visit.id])
+            #expect(try destination.store.reviewableSessionNoteConflictVisitIDs(for: fixture.binding) == [visit.id])
         }
 
         let chooseOnFirst = choice == .keepClear || choice == .combineOnFirst
@@ -125,6 +128,7 @@ struct DevelopmentVisitNoteSyncTests {
         let decisionID = UUID()
         let decision = try decide(in: chooser.store, binding: fixture.binding, id: decisionID)
         #expect(decision.text == (combines ? combined : selected.text))
+        #expect(try chooser.store.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
         #expect(try decide(in: chooser.store, binding: fixture.binding, id: decisionID) == decision)
         if combines {
             #expect(throws: PracticeSyncError.operationIdentityCollision) {
@@ -148,6 +152,7 @@ struct DevelopmentVisitNoteSyncTests {
         for destination in [author, peer] {
             #expect(try visibleNote(for: visit, in: destination.store) == decision)
             #expect(try destination.store.sessionNoteSyncConflictVisitIDs(for: fixture.binding).isEmpty)
+            #expect(try destination.store.reviewableSessionNoteConflictVisitIDs(for: fixture.binding).isEmpty)
         }
         try await fixture.checkCaughtUp()
 

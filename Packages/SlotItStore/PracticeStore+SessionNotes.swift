@@ -9,7 +9,6 @@ public enum SessionNoteError: Error, Equatable {
 public struct CalendarSessionNotes: Equatable, Sendable {
     public let current: [UUID: SessionNote]
     public let previous: [UUID: PreviousSessionNote]
-    public let refreshAt: Date?
 }
 
 extension PracticeStore {
@@ -28,12 +27,11 @@ extension PracticeStore {
             let visibleIDs = bookedIDs.union(proposals.map(\.id))
             let current = notes.filter { visibleIDs.contains($0.key) }
             guard notes.values.contains(where: { $0.text != nil }) else {
-                return CalendarSessionNotes(current: current, previous: [:], refreshAt: nil)
+                return CalendarSessionNotes(current: current, previous: [:])
             }
 
             let states = try bookingStates(in: db)
             let ledger = try ledgerSnapshot(db)
-            let cutoff = now()
             let bookings = states.compactMap { state -> SessionNoteVisit? in
                 guard let time = state.time else { return nil }
                 if let group = ledger.groupAttendance.reviews[state.id]?.decision {
@@ -49,8 +47,8 @@ extension PracticeStore {
                 schedule.includesSessionNoteTarget(visit, during: absences) ? SessionNoteVisit(visit) : nil
             }
             let previous = SessionNoteVisit.previousNotes(for: targets, bookings: bookings, notes: notes,
-                                                          schedule: schedule, absences: absences, asOf: cutoff)
-            return CalendarSessionNotes(current: current, previous: previous.notes, refreshAt: previous.refreshAt)
+                                                          schedule: schedule, absences: absences)
+            return CalendarSessionNotes(current: current, previous: previous)
         }
     }
 

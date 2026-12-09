@@ -1281,6 +1281,53 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testSavedNoteAppearsOnTheFirstRepeatBeforeTheOneOffEnds() {
+        let app = launchSamplePractice(minute: 510)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let firstVisit = visits(in: app).firstMatch
+        XCTAssertTrue(firstVisit.waitForExistence(timeout: 8))
+        let firstID = String(firstVisit.identifier.dropFirst("day.visit.".count))
+        element("visit-actions-\(firstID)", in: app).tap()
+        XCTAssertFalse(element("compare-note-versions", in: app).exists)
+        labelled("Add Note…", in: app).tap()
+        let note = app.textViews["visit-note-text"]
+        XCTAssertTrue(note.waitForExistence(timeout: 5))
+        let reminder = "Ask how the foot feels."
+        note.tap()
+        note.typeText(reminder)
+        app.buttons["save-visit-note"].tap()
+        XCTAssertTrue(note.waitForNonExistence(timeout: 8))
+
+        labelled("Week", in: app).tap()
+        element("calendar.next", in: app).tap()
+        let nextThursday = element("calendar.week.day.2026-12-10", in: app)
+        XCTAssertTrue(nextThursday.waitForExistence(timeout: 8))
+        nextThursday.tap()
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        element("standing.repeat", in: app).tap()
+        labelled("Weekly", in: app).tap()
+        app.buttons["booking.save"].tap()
+
+        let firstRepeat = visits(in: app).firstMatch
+        XCTAssertTrue(firstRepeat.waitForExistence(timeout: 8))
+        let repeatID = String(firstRepeat.identifier.dropFirst("day.visit.".count))
+        XCTAssertNotEqual(repeatID, firstID)
+        element("visit-actions-\(repeatID)", in: app).tap()
+        XCTAssertFalse(element("compare-note-versions", in: app).exists)
+        let preview = labelled("Previous Visit Note", in: app)
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
+        preview.tap()
+        XCTAssertTrue(app.navigationBars["Previous Visit Note"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[reminder].exists)
+    }
+
+    @MainActor
     func testNoteDraftReturnsOnRelaunchAndCanBeSaved() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)

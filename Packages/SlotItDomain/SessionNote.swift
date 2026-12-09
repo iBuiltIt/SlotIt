@@ -40,23 +40,17 @@ package struct SessionNoteVisit {
     }
 
     package static func previousNotes(for targets: [Self], bookings: [Self], notes: [UUID: SessionNote],
-                                      schedule: StandingSchedule, absences: [ClientAbsence], asOf cutoff: Date)
-        -> (notes: [UUID: PreviousSessionNote], refreshAt: Date?) {
+                                      schedule: StandingSchedule, absences: [ClientAbsence]) -> [UUID: PreviousSessionNote] {
         let bySubject = Dictionary(grouping: bookings, by: \.subject)
         var previous: [UUID: PreviousSessionNote] = [:]
-        var refreshAt: Date?
         for target in targets {
             let preceding = bySubject[target.subject]?.filter { $0.time.start < target.time.start }.max(by: earlier)
             guard let preceding, let text = notes[preceding.id]?.text,
                   preceding.time.end <= target.time.start,
                   !schedule.hasInterveningRepeat(after: preceding, before: target, during: absences) else { continue }
-            if preceding.time.end > cutoff {
-                refreshAt = min(refreshAt ?? preceding.time.end, preceding.time.end)
-                continue
-            }
             previous[target.id] = PreviousSessionNote(time: preceding.time, text: text)
         }
-        return (previous, refreshAt)
+        return previous
     }
 
     private static func earlier(_ lhs: Self, _ rhs: Self) -> Bool {

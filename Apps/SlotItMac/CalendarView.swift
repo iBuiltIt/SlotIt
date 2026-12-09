@@ -597,13 +597,9 @@ struct CalendarView: View {
     }
 
     private func loadSessionNotes(for appointments: [Appointment], proposals: [StandingVisit]) async {
-        while !Task.isCancelled {
-            let notes = try? await practice.reader.read { try $0.calendarSessionNotes(for: appointments, proposals: proposals) }
-            guard !Task.isCancelled else { return }
-            sessionNotes = notes
-            guard let refreshAt = sessionNotes?.refreshAt else { return }
-            try? await Task.sleep(for: .seconds(max(0.1, refreshAt.timeIntervalSinceNow)))
-        }
+        let notes = try? await practice.reader.read { try $0.calendarSessionNotes(for: appointments, proposals: proposals) }
+        guard !Task.isCancelled else { return }
+        sessionNotes = notes
     }
 
     private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingBookingPreview],
@@ -1107,7 +1103,6 @@ private struct DayTimeline: View {
     @State private var drag: AppointmentDrag?
     @State private var dragWasCancelled = false
     @State private var scroll = TimelineScroll()
-    @State private var noteComparison: SessionNoteComparisonRequest?
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.requiresVerifiedSessionNoteEditing) private var requiresVerifiedNoteEditing
     @FocusState private var selectedID: UUID?
@@ -1163,7 +1158,6 @@ private struct DayTimeline: View {
                 timelineContent(now: context.date, proxy: proxy)
             }
         }
-        .sheet(item: $noteComparison) { SessionNoteConflictComparison(request: $0) }
     }
 
     private func timelineContent(now: Date, proxy: ScrollViewProxy) -> some View {
@@ -1596,13 +1590,6 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func noteAction(for card: Card) -> some View {
-        if card.appointment != nil, card.proposal == nil, let access = noteComparisonAccess, access.isAvailable() {
-            Button("Compare Note Versions…") {
-                guard access.isAvailable() else { return }
-                noteComparison = SessionNoteComparisonRequest(id: card.id, access: access)
-            }
-            .accessibilityIdentifier("compare-note-versions")
-        }
         if sessionNotes != nil && canEditNote(for: card) {
             let request = noteRequest(for: card)
             Button(request.title) {
