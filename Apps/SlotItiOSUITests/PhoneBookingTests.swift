@@ -363,25 +363,7 @@ final class PhoneBookingTests: XCTestCase {
     @MainActor
     func testCreatesAndBooksAGroupFromTheClientProfile() {
         let app = launchSamplePractice(priced: true)
-        openWorkspacePage("Clients", in: app)
-        let owner = labelled("Avery Example", in: app)
-        XCTAssertTrue(owner.waitForExistence(timeout: 10))
-        owner.tap()
-        let create = element("create-group", in: app)
-        XCTAssertTrue(create.waitForExistence(timeout: 5))
-        create.tap()
-        let member = element("add-group-member", in: app)
-        XCTAssertTrue(member.waitForExistence(timeout: 5))
-        member.tap()
-        let robin = labelled("Robin Example", in: app)
-        XCTAssertTrue(robin.waitForExistence(timeout: 5))
-        robin.tap()
-        let name = app.textFields["Group name (optional)"]
-        XCTAssertTrue(name.waitForExistence(timeout: 5))
-        name.tap()
-        name.typeText("Example Pair")
-        app.buttons["save-group"].tap()
-        XCTAssertTrue(labelled("Example Pair", in: app).waitForExistence(timeout: 10), app.debugDescription)
+        createExamplePair(in: app)
         keepScreenshot(app, named: "Client with group and purchase actions")
         openWorkspacePage("Calendar", in: app)
         let opening = element("day.open.540", in: app)
@@ -420,6 +402,80 @@ final class PhoneBookingTests: XCTestCase {
         actions.tap()
         XCTAssertTrue(labelled("Review Payment", in: app).waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertFalse(labelled("Record Attendance…", in: app).exists)
+    }
+
+    @MainActor
+    func testCanSettleGroupPaymentBeforeTheVisitEnds() {
+        let app = launchSamplePractice(priced: true, minute: 535)
+        createExamplePair(in: app)
+        openWorkspacePage("Calendar", in: app)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Example Pair", in: app)
+        app.buttons["booking.save"].tap()
+
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
+        let id = String(visit.identifier.dropFirst("day.visit.".count))
+        let dayActions = element("visit-actions-\(id)", in: app)
+        dayActions.tap()
+        XCTAssertFalse(labelled("Review Payment…", in: app).exists)
+        labelled("Attendance…", in: app).tap()
+        let saveAttendance = element("save-group-attendance", in: app)
+        XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        saveAttendance.tap()
+        XCTAssertTrue(saveAttendance.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        dayActions.tap()
+        let dayReview = labelled("Review Payment…", in: app)
+        XCTAssertTrue(dayReview.waitForExistence(timeout: 8), app.debugDescription)
+        dayReview.tap()
+        let paymentReview = app.navigationBars["Review Payment"]
+        XCTAssertTrue(paymentReview.waitForExistence(timeout: 8), app.debugDescription)
+        paymentReview.buttons["Done"].tap()
+
+        openNeedsAttention(in: app)
+        element("history-visit-actions-\(id)", in: app).tap()
+        labelled("Review Payment", in: app).tap()
+        let recordPurchase = labelled("Record Purchase for Avery Example", in: app)
+        XCTAssertTrue(recordPurchase.waitForExistence(timeout: 8), app.debugDescription)
+        recordPurchase.tap()
+        let record = element("save-payment-purchase", in: app)
+        XCTAssertTrue(record.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
+        record.tap()
+
+        let apply = element("apply-prepaid-session", in: app)
+        XCTAssertTrue(apply.waitForExistence(timeout: 8), app.debugDescription)
+        apply.tap()
+        app.alerts.buttons["Apply Session"].tap()
+        XCTAssertTrue(labelled("Prepaid session applied for Avery Example.", in: app).waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(apply.exists)
+        paymentReview.buttons["Done"].tap()
+        XCTAssertTrue(element("history-visit-actions-\(id)", in: app).waitForNonExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
+    private func createExamplePair(in app: XCUIApplication) {
+        openWorkspacePage("Clients", in: app)
+        let owner = labelled("Avery Example", in: app)
+        XCTAssertTrue(owner.waitForExistence(timeout: 10))
+        owner.tap()
+        let create = element("create-group", in: app)
+        XCTAssertTrue(create.waitForExistence(timeout: 5))
+        create.tap()
+        let member = element("add-group-member", in: app)
+        XCTAssertTrue(member.waitForExistence(timeout: 5))
+        member.tap()
+        let robin = labelled("Robin Example", in: app)
+        XCTAssertTrue(robin.waitForExistence(timeout: 5))
+        robin.tap()
+        let name = app.textFields["Group name (optional)"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Example Pair")
+        app.buttons["save-group"].tap()
+        XCTAssertTrue(labelled("Example Pair", in: app).waitForExistence(timeout: 10), app.debugDescription)
     }
 
     @MainActor

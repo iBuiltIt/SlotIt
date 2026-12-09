@@ -43,7 +43,7 @@ extension PracticeStore {
         try db.read { db in
             let bookings = try bookingStates(in: db)
             guard let booking = bookings.first(where: { $0.id == appointment.id }),
-                  booking.canEdit, booking.overlappingBookingIDs.isEmpty, appointment.time.end <= now()
+                  booking.canEdit, booking.overlappingBookingIDs.isEmpty
             else { throw AttendanceError.appointmentNotEligible }
             guard booking.time == appointment.time, booking.clientID == appointment.client.id,
                   booking.group == appointment.group else { throw AttendanceError.outcomeChanged }

@@ -1711,7 +1711,7 @@ private struct DayTimeline: View {
             } else if !soloAttendanceTrial.isScoped && ordinaryAttendance {
                 attendanceActions(for: appointment)
             } else if tracksPayments && !soloAttendanceTrial.isScoped && !card.isPaused &&
-                        outcome?.hasPaymentIssue == true && appointment.time.end <= .now {
+                        outcome?.hasPaymentIssue == true {
                 Button("Review Payment…") { reviewPayment(appointment) }
             }
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
@@ -2152,7 +2152,7 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
             Button(attendanceCorrectionLabel(preview)) { correct(preview, id) }
         }
     }
-    if let reviewPayment, appointment.time.end <= now, outcome?.hasPaymentIssue == true {
+    if let reviewPayment, outcome?.hasPaymentIssue == true {
         Button("Review Payment…", action: reviewPayment)
     }
 }

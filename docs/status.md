@@ -28,6 +28,10 @@ Updated 2026-12-08.
 - **Track payments** and early attendance have app and shared checks.
   Update both connected apps and verify delivery on matching signed devices
   before relying on them.
+- **Review Payment** is available once attendance is saved and payment is due.
+  The local Mac walkthrough, iPhone simulator, and shared tests cover
+  settling a group visit before its scheduled end. TestFlight delivery is
+  pending.
 - The signed Mac stopped at account verification on cold launch with its
   iCloud transport simulated offline. Account switching, mixed builds,
   passive and cellular timing, a peer returning during restore, and

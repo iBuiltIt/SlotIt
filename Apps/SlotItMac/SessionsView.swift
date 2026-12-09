@@ -665,7 +665,7 @@ struct SessionsView: View {
                 } else if !soloConflict && !attendeeConflict && !attendeePlansUnavailable {
                     attendanceActions(for: appointment, row: row)
                 } else if row.issues.contains(.needsPayment) || row.issues.contains(.overage) {
-                    if appointment.time.end <= now, practice.visitAttendance[appointment.id]?.hasPaymentIssue == true {
+                    if practice.visitAttendance[appointment.id]?.hasPaymentIssue == true {
                         Button("Review Payment…") { payment = appointment }
                     }
                 }

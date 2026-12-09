@@ -319,7 +319,7 @@ func phonePaymentNeedsFreshReview(_ error: Error) -> Bool {
 func phonePaymentError(_ error: Error) -> String {
     if let conflict = error as? PracticeRevisionConflict { return conflict.localizedDescription }
     return switch error as? AttendanceError {
-    case .appointmentNotEligible: "Open payment review from a finished visit with recorded attendance."
+    case .appointmentNotEligible: "Payment review is unavailable for this visit."
     case .outcomeNeedsReview: "Resolve the visit’s attendance before changing its payment."
     case .billingTermsNeedReview: "Review Pricing Settings before changing the payment."
     default: phonePaymentNeedsFreshReview(error) ? "The visit, prices, or available sessions changed. Review payment again." : "Try again."

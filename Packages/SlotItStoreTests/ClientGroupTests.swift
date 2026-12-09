@@ -1863,6 +1863,60 @@ func endingWeeklyAppointmentsPreservesDatedBookings(isGroup: Bool) throws {
     #expect(visit.roster.name != groupChange.roster.name)
 }
 
+@Test(arguments: [false, true])
+func settlingGroupPaymentBeforeTheScheduledEnd(usesSmallerPackage: Bool) throws {
+    let practice = GroupPractice()
+    let date = "2026-12-03"
+    let store = try practice.open(asOf: date, minute: 890)
+    let single = GroupPackage(duration: 90, people: 1)
+    let pair = GroupPackage(duration: 90, people: 2)
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name, prices: [
+        .init(duration: 90, people: 1, cents: 7_500), .init(duration: 90, people: 2, cents: 10_000),
+    ])
+    try practice.setPricing(in: store, plans: [plan])
+    let owner = try store.addClient(name: "Jamie Example")
+    let partner = try store.addClient(name: "Robin Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, partner.id], defaults: practice.defaults)
+    let time = try practice.time(date, duration: 90)
+    let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: time)
+    #expect(try store.reviewVisitPayment(for: visit).isEmpty)
+
+    let account = PackagePurchaseAccount.personal(owner.id)
+    let offer = try store.packagePurchaseOffer(for: account)
+    if usesSmallerPackage {
+        let purchase = try #require(offer.quote(single, sessions: 1, date: date))
+        try store.recordPackagePurchase(purchase, for: account)
+    }
+    let people: Set<UUID> = [owner.id, partner.id]
+    let attendance = try store.groupAttendanceSession(for: visit)
+    let preview = try store.previewGroupAttendance(people, useSmallerPackage: usesSmallerPackage, in: attendance)
+    _ = try store.saveGroupAttendance(preview, in: attendance)
+
+    let due = try #require(store.reviewVisitPayment(for: visit).first)
+    #expect(due.account == account && due.required == pair)
+    #expect(due.status == (usesSmallerPackage ? .overage : .needsPayment) && due.settlement == nil)
+    let purchase = try #require(offer.quote(pair, sessions: 1, date: date))
+    try store.recordPackagePurchase(purchase, for: account)
+
+    let ready = try #require(store.reviewVisitPayment(for: visit).first)
+    #expect(ready.available == pair)
+    switch try #require(ready.settlement) {
+    case let .shared(session, apply):
+        let requestID = UUID()
+        _ = try store.saveGroupAttendance(apply, in: session, id: requestID)
+        _ = try store.saveGroupAttendance(apply, in: session, id: requestID)
+    case .overage(let apply):
+        try store.saveGroupOverages(apply)
+        try store.saveGroupOverages(apply)
+    case .solo:
+        Issue.record("Expected a group payment settlement.")
+    }
+    let covered = try #require(store.reviewVisitPayment(for: visit).first)
+    #expect(covered.status == .covered && covered.used == pair && covered.settlement == nil)
+    #expect(try store.groupAttendanceReviews()[visit.id]?.decision?.attendeeIDs == people)
+    #expect(try store.soloPackages(clientID: owner.id).balances == (usesSmallerPackage ? [pair: 0, single: 1] : [pair: 0]))
+}
+
 @Test func applyingPrepaidSessionKeepsTheAttendanceAndDebitsOnce() throws {
     let practice = GroupPractice()
     let store = try practice.open(asOf: "2026-12-15")

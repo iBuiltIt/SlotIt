@@ -351,7 +351,7 @@ struct PhoneClientHistoryView: View {
                     Button("Read Note") { visitNote = VisitNote(id: visit.id, text: text) }
                 }
                 if writesEnabled {
-                    reviewActions(visit, asOf: now)
+                    reviewActions(visit)
                     if filter == .attention || filter == .all {
                         attentionActions(visit, asOf: now)
                     }
@@ -393,7 +393,7 @@ struct PhoneClientHistoryView: View {
     }
 
     @ViewBuilder
-    private func reviewActions(_ visit: SessionVisit, asOf now: Date) -> some View {
+    private func reviewActions(_ visit: SessionVisit) -> some View {
         if loadedRequest == request, !loadFailed {
             if case .booking(let booking) = visit.source {
                 if booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
@@ -404,7 +404,7 @@ struct PhoneClientHistoryView: View {
                 }
                 let ordinaryPayment = visit.outcome == .attended &&
                     (visit.issues.contains(.needsPayment) || visit.issues.contains(.overage))
-                if booking.canEdit, booking.overlappingBookingIDs.isEmpty, let time = booking.time, time.end <= now,
+                if booking.canEdit, booking.overlappingBookingIDs.isEmpty,
                    reviewAvailability.groupPayments.contains(visit.id) || ordinaryPayment {
                     reviewButton("Review Payment", kind: .payment, visit: visit)
                 }

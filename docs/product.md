@@ -116,7 +116,8 @@ data, backend paths, and native conflict reviews for those records.
   purchase ID and must still cover the settled uses and transfers it funds.
   Refunds are bounded by eligible receipt amounts and available credit.
   A transfer retains the session shape and original funding.
-- Review payment per recorded payer. Applying a full-size session to an
+- Review payment per recorded payer as soon as attendance is saved, including
+  before the scheduled end. Applying a full-size session to an
   overage returns the smaller session. **Buy & Apply** records and spends
   from the same receipt atomically. Waiving an overage, taking a paid
   upgrade, or marking a drop-in as complimentary keeps the smaller

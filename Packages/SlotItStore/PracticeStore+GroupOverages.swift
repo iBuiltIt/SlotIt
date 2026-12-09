@@ -119,7 +119,6 @@ extension PracticeStore {
         var changes: [GroupOveragePreview.Change] = []
         var selection: Set<UUID> = []
         var balanceChanges: [GroupPackage: Int] = [:]
-        let cutoff = now()
         for (previous, review) in open {
             guard let decision = previous.decision, case .open(let covered) = decision.overage else { continue }
             let payerID = decision.payerID ?? decision.purchaseID.flatMap { snapshot.byID[$0]?.clientID }
@@ -128,7 +127,7 @@ extension PracticeStore {
             let sameOwner = previous.soloHostID.map { booking?.group == nil && booking?.clientID == $0 }
                 ?? (booking?.group == previous.roster)
             let canResolve = !review.needsReview && booking?.canEdit == true && booking?.overlappingBookingIDs.isEmpty == true &&
-                booking?.time == previous.scheduled && sameOwner && previous.scheduled.end <= cutoff
+                booking?.time == previous.scheduled && sameOwner
             let charged = GroupPackage(duration: previous.scheduled.duration, people: covered)
             var replacement: GroupPackage?
             var replacementOwnerName: String?

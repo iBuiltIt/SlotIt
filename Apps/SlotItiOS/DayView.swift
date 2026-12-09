@@ -618,7 +618,7 @@ struct DayView: View {
                 }
             }
         }
-        if tracksPayments, (now >= booking.time.end || solo?.hasActiveCancellation == true), shared?.requiresPaymentChoice != true,
+        if tracksPayments, shared?.requiresPaymentChoice != true,
            needsPayment(shared?.decision) || solo?.decision?.packagePayment == .needsPayment {
             Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
         }
