@@ -1,6 +1,7 @@
 import SwiftUI
 import SlotItDomain
 import SlotItStore
+import UIKit
 
 struct DayView: View {
     @Environment(\.tracksPayments) private var tracksPayments
@@ -32,7 +33,11 @@ struct DayView: View {
     @State private var skippedBlackout: TrainerBlock.Occurrence?
     @State private var cancellation: Cancellation?
     @State private var actionError = false
+    @State private var moveError: String?
+    @State private var movingVisit: PhoneDayMove?
+    @State private var moveBounds = CGRect.zero
     @State private var webLinkAddress: URL?
+    @Environment(\.phoneWorkspaceShowsMenu) private var showsWorkspaceMenu
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.sessionNoteComparisonAccess) private var noteComparisonAccess
     @Environment(\.attendanceMoveTrialAccess) private var attendanceMoveTrialAccess
@@ -147,7 +152,7 @@ struct DayView: View {
 
     private struct ScheduleSheet: Identifiable {
         enum Kind {
-            case edit(PhoneStandingTimeEditor.Purpose)
+            case edit(PhoneStandingTimeEditor.Purpose, reviewingMove: BookingMovePreview? = nil)
             case end(StandingVisit)
             case skip(StandingVisit)
             case skipped
@@ -163,7 +168,7 @@ struct DayView: View {
         var fromBlackout = false
     }
 
-    var body: some View {
+    private var scheduleContent: some View {
         let nextAttendanceChange = nextTrialAttendanceChange
         return ScrollViewReader { scroll in
             TimelineView(.everyMinute) { _ in
@@ -178,6 +183,16 @@ struct DayView: View {
                     if let selectedRowID { scroll.scrollTo(selectedRowID, anchor: .center) }
                 }
             }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            if moveBounds != frame { movingVisit = nil }
+            moveBounds = frame
+        }
+        .overlay {
+            if let movingVisit { PhoneDayMoveGrid(move: movingVisit) }
+        }
+        .task(id: movingVisit?.entryID) {
+            if let entryID = movingVisit?.entryID { await scrollWhileMoving(entryID) }
         }
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
@@ -203,7 +218,16 @@ struct DayView: View {
         .task(id: developmentNoteAccess != nil) { await restoreDevelopmentNoteDraft() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { reload += 1 }
+            else { movingVisit = nil }
         }
+        .onChange(of: date) { movingVisit = nil }
+        .onChange(of: dataRevision) { movingVisit = nil }
+        .onChange(of: showsWorkspaceMenu) { if !showsWorkspaceMenu { movingVisit = nil } }
+        .onChange(of: writesEnabled) { if !writesEnabled { movingVisit = nil } }
+    }
+
+    var body: some View {
+        scheduleContent
         .onChange(of: soloAttendanceAccess?.binding) { _, binding in
             if sequentialNoShowClear?.access.binding != binding { sequentialNoShowClear = nil }
         }
@@ -259,6 +283,13 @@ struct DayView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("The visit or available time may have changed. Review the calendar and try again.")
+        }
+        .alert("Couldn’t move the visit", isPresented: Binding(
+            get: { moveError != nil }, set: { if !$0 { moveError = nil } }
+        ), presenting: moveError) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { message in
+            Text(message)
         }
         .alert("Web Link", isPresented: Binding(
             get: { webLinkAddress != nil }, set: { if !$0 { webLinkAddress = nil } }
@@ -343,9 +374,9 @@ struct DayView: View {
     @ViewBuilder
     private func scheduleEditor(_ kind: ScheduleSheet.Kind) -> some View {
         switch kind {
-        case .edit(let purpose):
+        case .edit(let purpose, let review):
             PhoneStandingTimeEditor(practice: practice, purpose: purpose, writesEnabled: canWrite,
-                                    allowsRepeatEdits: showsPracticeActions, onSave: apply)
+                                    allowsRepeatEdits: showsPracticeActions, reviewingMove: review, onSave: apply)
         case .end(let visit):
             PhoneStandingEndReview(practice: practice, visit: visit, writesEnabled: canWrite, onSave: apply)
         case .skip(let visit):
@@ -699,6 +730,15 @@ struct DayView: View {
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier(entry.id)
             .accessibilityAddTraits(entry.id == selectedRowID ? .isSelected : [])
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay {
+                if let source = moveSource(for: entry) {
+                    PhoneVisitPress { state, point in
+                        handleMovePress(state, at: point, entry: entry, source: source, name: name, isRepeating: isRepeating)
+                    }
+                    .accessibilityHidden(true)
+                }
+            }
         } action: {
             if (writesEnabled && showsActions) || previous != nil || canOpenProfile || !links.isEmpty {
                 Menu {
@@ -744,6 +784,89 @@ struct DayView: View {
         HStack(spacing: 12) {
             content().frame(maxWidth: .infinity, alignment: .leading)
             action().frame(width: PhoneRowActionIcon.width)
+        }
+    }
+
+    private func moveSource(for entry: PhoneDay.Entry) -> (visit: PlannedAttendeesTarget, time: AppointmentTime)? {
+        guard showsPracticeActions, writesEnabled, scheduleHistory != nil, let day = currentDay else { return nil }
+        switch entry.kind {
+        case .booked(let booking, let state):
+            guard state?.phase == .scheduled, state?.overlappingBookingIDs.isEmpty == true,
+                  !day.pausedBookingIDs.contains(booking.id),
+                  let attendance = day.attendance else { return nil }
+            let solo = attendance.solo[booking.id]
+            guard solo?.decision == nil, solo?.hasLedgerConflict != true, solo?.hasPendingOutcome != true,
+                  solo?.hasActiveCancellation != true, attendance.shared[booking.id]?.blocksBookingEdit != true,
+                  !attendanceMoveReviews.contains(booking.id), !hasPrepaidReview(for: booking.id) else { return nil }
+            return (.booking(booking), booking.time)
+        case .standing(let visit, let needsNewTime):
+            guard !needsNewTime, let time = visit.time,
+                  !day.trainerBlocks.contains(where: { $0.overlaps(time) }) else { return nil }
+            return (.proposal(visit), time)
+        default: return nil
+        }
+    }
+
+    private func handleMovePress(_ state: UIGestureRecognizer.State, at point: CGPoint, entry: PhoneDay.Entry,
+                                 source: (visit: PlannedAttendeesTarget, time: AppointmentTime),
+                                 name: String, isRepeating: Bool) {
+        if state == .began {
+            guard movingVisit == nil, scenePhase == .active, writesEnabled, moveBounds.contains(point),
+                  let currentDay, let bounds = practice.calendar.dateInterval(of: .day, for: date),
+                  bounds.contains(source.time.start), source.time.start < bounds.end else { return }
+            movingVisit = PhoneDayMove(entry: entry, visit: source.visit, original: source.time, name: name,
+                                       isRepeating: isRepeating, calendar: practice.calendar, day: bounds,
+                                       bounds: moveBounds, origin: point, entries: currentDay.entries)
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            return
+        }
+        guard var move = movingVisit, move.entryID == entry.id else { return }
+        switch state {
+        case .changed:
+            move.updateLocation(point)
+            movingVisit = move
+        case .ended:
+            movingVisit = nil
+            move.updateLocation(point)
+            if let target = move.dropTime { moveVisit(move, to: target) }
+        case .cancelled, .failed:
+            movingVisit = nil
+        default: break
+        }
+    }
+
+    private func scrollWhileMoving(_ entryID: String) async {
+        while !Task.isCancelled, var move = movingVisit, move.entryID == entryID {
+            if move.scrollAtEdge() { movingVisit = move }
+            do { try await Task.sleep(for: .milliseconds(16)) }
+            catch { return }
+        }
+    }
+
+    private func moveVisit(_ move: PhoneDayMove, to time: AppointmentTime) {
+        guard writesEnabled, scenePhase == .active,
+              let entry = currentDay?.entries.first(where: { $0.id == move.entryID }),
+              let source = moveSource(for: entry), source.visit == move.visit,
+              source.time == move.original else { return }
+        do {
+            let preview = switch move.visit {
+            case .booking(let booking): try practice.store.previewBookingMove(appointmentID: booking.id, to: time)
+            case .proposal(let visit): try practice.store.previewStandingVisitMove(visit, to: time)
+            }
+            guard preview.changes.first?.originalTime == move.original else { throw BookingError.appointmentChanged }
+            if let displaced = preview.changes.dropFirst().first {
+                throw ScheduleError.overlap(client: displaced.appointment.displayName)
+            }
+            if preview.needsReview {
+                scheduleSheet = ScheduleSheet(kind: .edit(.visit(move.visit), reviewingMove: preview))
+            } else {
+                apply(try PhoneStandingChange.saveMove(preview, in: practice.store))
+            }
+        } catch {
+            moveError = error as? BookingError == .appointmentChanged
+                ? "The visit changed. Check its time before trying again."
+                : PhoneStandingFormatting.error(error)
+            reload += 1
         }
     }
 

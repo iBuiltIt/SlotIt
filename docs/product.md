@@ -36,6 +36,12 @@ data, backend paths, and native conflict reviews for those records.
   Moving or resizing requires fresh agreement and keeps the old confirmation
   in history. Cancellation preserves the dated identity. Reinstatement checks
   current occupancy. A batch commit covers at most seven consecutive dates.
+- In iPhone Day, holding and dragging an eligible visit previews a same-day
+  start in 15-minute steps. Keep its duration and move only that occurrence.
+  Locked, paused, held, and recorded visits stay in place. An occupied drop
+  or a cancelled gesture changes nothing. Revalidate the move on release,
+  show the existing review where needed, and record the saved move for Undo.
+  **Edit Visit…** provides the touch and VoiceOver route for editing times.
 - Before a visit starts, turning on repeats keeps the booked date, lock,
   note, and attendee changes. Turning repeats to **Never** for **This and
   Future Repeats** keeps the selected visit and earlier occurrences. Review

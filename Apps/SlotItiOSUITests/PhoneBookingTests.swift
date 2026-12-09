@@ -1570,6 +1570,78 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testPressAndDragMovesOneVisitAndRejectsAnOccupiedDrop() {
+        let app = launchSamplePractice(minute: 480)
+
+        func book(_ name: String, at minute: Int, repeats: Bool = false) -> XCUIElement {
+            let opening = element("day.open.\(minute)", in: app)
+            XCTAssertTrue(opening.waitForExistence(timeout: 8), app.debugDescription)
+            opening.tap()
+            chooseClient(name, in: app)
+            if repeats {
+                element("standing.repeat", in: app).tap()
+                labelled("Weekly", in: app).tap()
+            }
+            app.buttons["booking.save"].tap()
+            let row = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+            return element(row.identifier, in: app)
+        }
+
+        let avery = book("Avery Example", at: 540, repeats: true)
+        let robin = book("Robin Example", at: 600)
+        let original = avery.label
+        let other = robin.label
+
+        func drag(_ row: XCUIElement, down points: CGFloat, hold: TimeInterval = 0.6) {
+            let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            start.press(forDuration: hold, thenDragTo: start.withOffset(CGVector(dx: 0, dy: points)))
+        }
+
+        drag(avery, down: 192, hold: 0.05)
+        XCTAssertEqual(avery.label, original)
+        drag(avery, down: 96)
+        XCTAssertEqual(avery.label, original)
+        XCTAssertEqual(robin.label, other)
+
+        drag(avery, down: 192)
+        let moved = app.descendants(matching: .any).matching(identifier: avery.identifier)
+            .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "11:00", "12:00")).firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(robin.label, other)
+        openDayScheduleActions(in: app)
+        labelled("Undo Move Visit", in: app).tap()
+        XCTAssertTrue(avery.wait(for: \.label, toEqual: original, timeout: 8))
+
+        func openNextWeek(day: String) {
+            labelled("Week", in: app).tap()
+            element("calendar.next", in: app).tap()
+            let target = element("calendar.week.day.\(day)", in: app)
+            XCTAssertTrue(target.waitForExistence(timeout: 8), app.debugDescription)
+            target.tap()
+        }
+
+        func proposal() -> XCUIElement {
+            let row = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.standing.")).firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+            XCTAssertTrue(row.label.contains("9:00"))
+            return row
+        }
+
+        openNextWeek(day: "2026-12-10")
+        let repeatRow = proposal()
+        let id = String(repeatRow.identifier.dropFirst("day.standing.".count))
+        drag(repeatRow, down: 125)
+        let movedRepeat = element("day.visit.\(id)", in: app)
+        XCTAssertTrue(movedRepeat.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(movedRepeat.label.contains("10:15"))
+        XCTAssertTrue(movedRepeat.label.contains("11:15"))
+        openNextWeek(day: "2026-12-17")
+        _ = proposal()
+    }
+
+    @MainActor
     func testDatedVisitMoveSupportsUndoAndRedo() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)

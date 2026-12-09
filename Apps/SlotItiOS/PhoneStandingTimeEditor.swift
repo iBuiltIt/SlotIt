@@ -44,6 +44,7 @@ struct PhoneStandingTimeEditor: View {
     let purpose: Purpose
     let writesEnabled: () -> Bool
     let allowsRepeatEdits: Bool
+    private let opensMoveReview: Bool
     let onSave: (PhoneStandingChange) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -64,13 +65,15 @@ struct PhoneStandingTimeEditor: View {
     @State private var finished = false
 
     init(practice: PhonePractice, purpose: Purpose, writesEnabled: @escaping () -> Bool = { true },
-         allowsRepeatEdits: Bool = true,
+         allowsRepeatEdits: Bool = true, reviewingMove: BookingMovePreview? = nil,
          onSave: @escaping (PhoneStandingChange) -> Void) {
         self.practice = practice
         self.purpose = purpose
         self.writesEnabled = writesEnabled
         self.allowsRepeatEdits = allowsRepeatEdits
+        opensMoveReview = reviewingMove != nil
         self.onSave = onSave
+        _review = State(initialValue: reviewingMove.map(Review.move))
 
         let time = purpose.originalTime
         _minute = State(initialValue: time?.minuteOfDay ?? 540)
@@ -138,8 +141,8 @@ struct PhoneStandingTimeEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(review == nil ? "Cancel" : "Back", role: .cancel) {
-                        if review == nil { dismiss() }
+                    Button(review == nil || opensMoveReview ? "Cancel" : "Back", role: .cancel) {
+                        if review == nil || opensMoveReview { dismiss() }
                         else { review = nil; error = nil }
                     }
                     .keyboardShortcut(.cancelAction)
@@ -157,7 +160,9 @@ struct PhoneStandingTimeEditor: View {
         }
         .environment(\.calendar, practice.calendar)
         .environment(\.timeZone, practice.store.timeZone)
-        .task { await loadVisitSchedule() }
+        .task {
+            if !opensMoveReview { await loadVisitSchedule() }
+        }
         .onChange(of: scope) { setScopeFields() }
         .onChange(of: date) {
             if case .create = purpose, let clientID, !activeClients.contains(where: { $0.id == clientID }) {
@@ -487,10 +492,8 @@ struct PhoneStandingTimeEditor: View {
     }
 
     private func saveMove(_ preview: BookingMovePreview, acceptingSameDayVisits: Bool) throws {
-        guard let booking = preview.changes.first?.appointment else { throw BookingError.appointmentChanged }
-        var receipt: PhoneStandingChange.Receipt?
-        _ = try practice.store.saveBookingMove(preview, acceptingSameDayVisits: acceptingSameDayVisits) { receipt = .booking($0) }
-        complete(PhoneStandingChange(title: "Move Visit", date: booking.time.start, visitID: booking.id, receipt: receipt))
+        complete(try PhoneStandingChange.saveMove(preview, in: practice.store,
+                                                  acceptingSameDayVisits: acceptingSameDayVisits))
     }
 
     private func complete(_ change: PhoneStandingChange) {

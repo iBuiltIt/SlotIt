@@ -142,6 +142,14 @@ struct PhoneStandingChange {
     let date: Date
     let visitID: UUID?
     let receipt: Receipt?
+
+    static func saveMove(_ preview: BookingMovePreview, in store: PracticeStore,
+                         acceptingSameDayVisits: Bool = false) throws -> Self {
+        guard let booking = preview.changes.first?.appointment else { throw BookingError.appointmentChanged }
+        var receipt: Receipt?
+        _ = try store.saveBookingMove(preview, acceptingSameDayVisits: acceptingSameDayVisits) { receipt = .booking($0) }
+        return Self(title: "Move Visit", date: booking.time.start, visitID: booking.id, receipt: receipt)
+    }
 }
 
 enum PhoneStandingFormatting {

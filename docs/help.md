@@ -98,3 +98,8 @@ entry after the revised material is in the generated edition.
 - iPhone Attendance chapter, `ios-visit-actions.png`. Show the current
   visit action menu with **Edit Visit…**, **Open Client**, and **Web Links**
   for a fake solo client with a saved link.
+- iPhone Day Calendar chapter. Explain how to hold a visit, drag to a
+  15-minute start, release to move, and use **Undo Move Visit**. Keep
+  **Edit Visit…** as the route for precise times and VoiceOver. Add
+  `ios-press-and-drag-visit.png` showing a lifted fake visit and its
+  proposed time on the temporary grid.

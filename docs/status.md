@@ -21,7 +21,10 @@ Updated 2026-12-09.
   launches were checked with the usual and a disposable workspace.
 - The owner tried **Web Links**, **Open Client**, and the **Menu → Clients**
   list shortcut in **SlotIt Test** on iPhone 13 and confirmed they look
-  good. Press-and-drag in iPhone Day is under discussion and awaits Go.
+  good.
+- The owner confirmed same-day press-and-drag works well in **SlotIt Test**
+  on iPhone 13. The gesture moves one occurrence at a time for unlocked
+  visits without recorded attendance.
 
 ## Verification that affects current work
 
@@ -56,6 +59,11 @@ Updated 2026-12-09.
   the visit, and a saved link opening in the browser from Day. The shared
   profile test delivered a web reference in both directions. Delivery of
   a Mac-saved link through iCloud to iPhone Day remains unverified.
+- The simulator checked a quick swipe, an occupied drop, a same-day move
+  and Undo, and moving a projected repeat without moving the next week's
+  occurrence. **Edit Visit…**, Undo and Redo, and Day actions at the
+  largest text size also passed. Shared checks passed for overlap
+  protection, occurrence identity, and Undo.
 
 ## Open decisions
 

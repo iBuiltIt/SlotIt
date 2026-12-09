@@ -101,6 +101,7 @@
 		DD0000000000000000000101 /* SlotItiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000101 /* SlotItiOSApp.swift */; };
 		DD0000000000000000000102 /* PhonePractice.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000102 /* PhonePractice.swift */; };
 		DD0000000000000000000103 /* DayView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000103 /* DayView.swift */; };
+		DD000000000000000000010F /* PhoneDayMove.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA000000000000000000010F /* PhoneDayMove.swift */; };
 		DD0000000000000000000104 /* BookingEditor.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000104 /* BookingEditor.swift */; };
 		DD0000000000000000000105 /* SlotItStore in Frameworks */ = {isa = PBXBuildFile; productRef = FF0000000000000000000101 /* SlotItStore */; };
 		DD0000000000000000000106 /* PhoneDay.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000106 /* PhoneDay.swift */; };
@@ -219,6 +220,7 @@
 		AA0000000000000000000101 /* SlotItiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SlotItiOSApp.swift; sourceTree = "<group>"; };
 		AA0000000000000000000102 /* PhonePractice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePractice.swift; sourceTree = "<group>"; };
 		AA0000000000000000000103 /* DayView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DayView.swift; sourceTree = "<group>"; };
+		AA000000000000000000010F /* PhoneDayMove.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDayMove.swift; sourceTree = "<group>"; };
 		AA0000000000000000000104 /* BookingEditor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookingEditor.swift; sourceTree = "<group>"; };
 		AA0000000000000000000105 /* SlotItiOS.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = SlotItiOS.xcconfig; sourceTree = "<group>"; };
 		AA0000000000000000000106 /* PhoneDay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneDay.swift; sourceTree = "<group>"; };
@@ -328,6 +330,7 @@
 				AA000000000000000000020B /* PhoneHelpView.swift */,
 				AA0000000000000000000102 /* PhonePractice.swift */,
 				AA0000000000000000000103 /* DayView.swift */,
+				AA000000000000000000010F /* PhoneDayMove.swift */,
 				AA0000000000000000000106 /* PhoneDay.swift */,
 				AA0000000000000000000107 /* PhoneClientsView.swift */,
 				AA0000000000000000000108 /* PhoneClientProfileEditor.swift */,
@@ -648,6 +651,7 @@
 				DD00000000000000000001C1 /* DevelopmentSyncHost.swift in Sources */,
 				DD0000000000000000000102 /* PhonePractice.swift in Sources */,
 				DD0000000000000000000103 /* DayView.swift in Sources */,
+				DD000000000000000000010F /* PhoneDayMove.swift in Sources */,
 				DD0000000000000000000106 /* PhoneDay.swift in Sources */,
 				DD0000000000000000000107 /* PhoneClientsView.swift in Sources */,
 				DD0000000000000000000108 /* PhoneClientProfileEditor.swift in Sources */,
