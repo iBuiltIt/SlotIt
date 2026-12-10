@@ -121,6 +121,7 @@ struct PhonePrepaidReviewWorkspace: View {
             if let workspace {
                 PhoneCalendarView(practice: workspace.practice, pendingJump: workspace.initialVisit, dataRevision: revision) { selection in
                     DayView(practice: workspace.practice, date: selection.date, selectedVisit: selection.visitID,
+                            visibleClientIDs: selection.visibleClientIDs,
                             dataRevision: revision, onLocalEdit: { revision += 1 })
                         .environment(\.phonePrepaidReviewScope, workspace.scope)
                 }

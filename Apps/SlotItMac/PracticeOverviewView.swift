@@ -5,6 +5,7 @@ struct PracticeOverviewView: View {
     let practice: CalendarPractice
     @Binding var day: Date
     let mode: CalendarDisplayMode
+    @Binding var clientFilter: ClientViewFilter
     @Binding var expandedSubjects: Set<PracticeOverview.Subject>
     @Binding var visitToReveal: UUID?
     let showInCalendar: (PracticeOverview.Visit) -> Void
@@ -13,6 +14,7 @@ struct PracticeOverviewView: View {
     @State private var result: ReportResult?
     @State private var retry = 0
     @FocusState private var focusedVisitID: UUID?
+    @FocusState private var filterSearchFocused: Bool
 
     private struct ReportResult {
         let period: DateInterval
@@ -44,7 +46,7 @@ struct PracticeOverviewView: View {
             Divider()
             if let result, result.period == request.period {
                 if let report = result.report {
-                    reportScroll(report).id(result.period)
+                    reportScroll(report.limited(to: clientFilter.applied, asOf: .now)).id(result.period)
                 } else {
                     ContentUnavailableView {
                         Label("Couldn’t load Overview", systemImage: "exclamationmark.circle")
@@ -56,7 +58,11 @@ struct PracticeOverviewView: View {
                 ProgressView("Loading Overview").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .focusedSceneValue(\.periodNavigation, PeriodNavigation(mode: mode, page: { page(by: $0) }))
+        .focusedSceneValue(\.periodNavigation, PeriodNavigation(mode: mode,
+            page: filterSearchFocused ? nil : { page(by: $0) }))
+        .onChange(of: clientFilter.chooserOpen) { _, open in
+            if !open { filterSearchFocused = false }
+        }
         .task(id: request) { await load(request.period) }
     }
 
@@ -80,27 +86,34 @@ struct PracticeOverviewView: View {
 
     private var dateControls: some View {
         let unit = mode.rawValue.lowercased()
-        return HStack(spacing: 14) {
-            HStack(spacing: 6) {
-                Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Previous \(unit)")
-                    .help("Previous \(unit) (⌥←)")
-                DatePicker("Overview date", selection: $day, displayedComponents: .date)
-                    .datePickerStyle(.compact)
-                    .labelsHidden()
-                    .fixedSize()
-                    .environment(\.calendar, calendar)
-                Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .accessibilityLabel("Next \(unit)")
-                    .help("Next \(unit) (⌥→)")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                HStack(spacing: 6) {
+                    Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Previous \(unit)")
+                        .help("Previous \(unit) (⌥←)")
+                    DatePicker("Overview date", selection: $day, displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                        .labelsHidden()
+                        .fixedSize()
+                        .environment(\.calendar, calendar)
+                    Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("Next \(unit)")
+                        .help("Next \(unit) (⌥→)")
+                }
+                Text(periodTitle)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
+                    .accessibilityAddTraits(.isHeader)
+                Button("Today") { day = .now }
+                ClientFilterButtons(filter: $clientFilter)
             }
-            Text(periodTitle)
-                .font(.title2.weight(.semibold))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .layoutPriority(1)
-                .accessibilityAddTraits(.isHeader)
-            Button("Today") { day = .now }
+            if clientFilter.chooserOpen {
+                ClientFilterChooser(filter: $clientFilter, clients: practice.activeClients,
+                                    searchFocused: $filterSearchFocused)
+            }
         }
     }
 
@@ -163,7 +176,8 @@ struct PracticeOverviewView: View {
             issueSummary(report)
             Divider()
             if report.visits.isEmpty {
-                Text("No sessions in this period.").foregroundStyle(.secondary)
+                Text(clientFilter.isActive ? "No sessions for the selected clients." : "No sessions in this period.")
+                    .foregroundStyle(.secondary)
             } else {
                 breakdown(report, currencies: displayCurrencies)
             }

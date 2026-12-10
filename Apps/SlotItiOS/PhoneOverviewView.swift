@@ -16,6 +16,14 @@ struct PhoneOverviewView: View {
     @State private var loaded: Loaded?
     @State private var failed: DateInterval?
     @State private var retry = 0
+    @State private var standaloneFilter = ClientViewFilter()
+
+    private var clientFilter: Binding<ClientViewFilter> {
+        Binding(get: { navigation?.clientFilter ?? standaloneFilter }, set: { value in
+            if let navigation { navigation.clientFilter = value }
+            else { standaloneFilter = value }
+        })
+    }
 
     private struct Loaded {
         let period: DateInterval
@@ -42,7 +50,7 @@ struct PhoneOverviewView: View {
                 controls
                 Divider()
                 if let loaded, loaded.period == period {
-                    reportScroll(loaded.report)
+                    reportScroll(loaded.report.limited(to: clientFilter.wrappedValue.applied, asOf: practice.now))
                 } else if let failed, failed == period {
                     ContentUnavailableView {
                         Label("Couldn’t load Overview", systemImage: "exclamationmark.circle")
@@ -60,6 +68,9 @@ struct PhoneOverviewView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("Today") { select(practice.now) }
                         .accessibilityIdentifier("overview.today")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ClientFilterButtons(filter: clientFilter)
                 }
             }
             .task(id: Request(period: period, scenePhase: scenePhase, isVisible: isVisible,
@@ -112,6 +123,10 @@ struct PhoneOverviewView: View {
                     .accessibilityAddTraits(.isHeader)
                     .accessibilityIdentifier("overview.period.title")
             }
+            if clientFilter.wrappedValue.chooserOpen {
+                PhoneClientFilterChooser(practice: practice, filter: clientFilter, dataRevision: dataRevision,
+                                         includesHorizontalPadding: false)
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 8)
@@ -152,7 +167,8 @@ struct PhoneOverviewView: View {
                     PhoneOverviewTotals(report: report)
                     Divider()
                     if report.visits.isEmpty {
-                        Text("No sessions in this period.").foregroundStyle(.secondary)
+                        Text(clientFilter.wrappedValue.isActive ? "No sessions for the selected clients." : "No sessions in this period.")
+                            .foregroundStyle(.secondary)
                     } else if mode == .day {
                         ForEach(report.visits) { visit in visitRow(visit, report: report) }
                     } else {

@@ -35,18 +35,20 @@ public struct PracticeOverview: Sendable {
         public let id: UUID
         public let subject: Subject
         public let name: String
+        public let participantIDs: Set<UUID>
         public let time: AppointmentTime
         public let calendarDate: Date
         public let status: Status
         public let issues: Set<Issue>
         public let totals: Totals
 
-        package init(id: UUID, subject: Subject, name: String, time: AppointmentTime, calendarDate: Date, status: Status,
-                     issues: Set<Issue> = [], earned: [BillingCurrency: Int] = [:],
+        package init(id: UUID, subject: Subject, name: String, participantIDs: Set<UUID>, time: AppointmentTime,
+                     calendarDate: Date, status: Status, issues: Set<Issue> = [], earned: [BillingCurrency: Int] = [:],
                      forecast: [BillingCurrency: Int] = [:], in period: DateInterval, asOf now: Date) {
             self.id = id
             self.subject = subject
             self.name = name
+            self.participantIDs = participantIDs
             self.time = time
             self.calendarDate = calendarDate
             self.status = status
@@ -126,6 +128,15 @@ public struct PracticeOverview: Sendable {
         }
         self.issueCounts = issueCounts
         self.refreshAt = refreshAt
+    }
+
+    /// Keeps visits that include any selected client and rebuilds the totals from those visits.
+    /// A group visit is one visit, so it counts once when any member is selected.
+    /// An empty selection returns this report unchanged.
+    public func limited(to clientIDs: Set<UUID>, asOf now: Date) -> PracticeOverview {
+        guard !clientIDs.isEmpty else { return self }
+        let kept = visits.filter { ClientViewFilter.includes($0.participantIDs, selected: clientIDs) }
+        return PracticeOverview(visits: kept, currency: currency, asOf: now)
     }
 }
 

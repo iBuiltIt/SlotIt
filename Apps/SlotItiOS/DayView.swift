@@ -57,13 +57,16 @@ struct DayView: View {
     }
     #endif
 
-    init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, dataRevision: Int = 0,
-         scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
+    let visibleClientIDs: Set<UUID>
+
+    init(practice: PhonePractice, date: Binding<Date>, selectedVisit: UUID?, visibleClientIDs: Set<UUID> = [],
+         dataRevision: Int = 0, scheduleHistory: PhoneScheduleHistory? = nil, developmentSync: Bool = false,
          includesScopedRecurringPlanRoots: Bool = false,
          writesEnabled: @escaping () -> Bool = { true }, onLocalEdit: @escaping () -> Void = {},
          onOpenClient: ((UUID, UUID) -> Void)? = nil) {
         self.practice = practice
         self.selectedVisit = selectedVisit
+        self.visibleClientIDs = visibleClientIDs
         self.dataRevision = dataRevision
         self.scheduleHistory = scheduleHistory
         self.developmentSync = developmentSync
@@ -414,6 +417,26 @@ struct DayView: View {
         }?.id
     }
 
+    private func displayedEntries(_ day: PhoneDay) -> [PhoneDay.Entry] {
+        day.entries.filter { entry in
+            switch entry.kind {
+            case .available, .blackout:
+                true
+            case .booked(let appointment, _):
+                ClientViewFilter.includes(appointment.participantIDs, selected: visibleClientIDs)
+            case .standing(let visit, _):
+                ClientViewFilter.includes(visit.slot.participantIDs, selected: visibleClientIDs)
+            case .hold(let state, _):
+                ClientViewFilter.includes(state.participantIDs, selected: visibleClientIDs)
+            }
+        }
+    }
+
+    private func emptyScheduleMessage(_ day: PhoneDay) -> String {
+        if !visibleClientIDs.isEmpty { return "No visits for the selected clients." }
+        return day.clients.isEmpty ? "There are no clients to book yet." : "No visits scheduled."
+    }
+
     private func schedule(scroll: ScrollViewProxy) -> some View {
         Section {
             if dayFailed {
@@ -422,11 +445,12 @@ struct DayView: View {
                     Button("Try Again") { reload += 1 }
                 }
             } else if let day = currentDay {
-                if day.entries.isEmpty {
-                    Text(day.clients.isEmpty ? "There are no clients to book yet." : "No visits scheduled.")
+                let entries = displayedEntries(day)
+                if entries.isEmpty {
+                    Text(emptyScheduleMessage(day))
                         .foregroundStyle(.secondary)
                 }
-                ForEach(day.entries) { entry in
+                ForEach(entries) { entry in
                     row(entry, scroll: scroll)
                         .id(entry.id)
                         .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))

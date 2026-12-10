@@ -4,6 +4,18 @@ Updated 2026-12-09.
 
 ## Current focus
 
+- Calendar and Overview share one client filter on Mac and iPhone. The
+  filter button lists active clients. Selected names turn blue, and search
+  narrows that list by name or nickname. Closing the list limits Day, Week,
+  Month, and Overview to those clients. The choice lasts while moving among
+  Day, Week, Month, Year, and Overview in the same session. Clear removes
+  it at once. A group visit stays when any selected client is in the group
+  and counts once. Blackouts stay visible. Year has no visit names, so the
+  grid is unchanged. On iPhone the clear button sits to the left of the
+  filter so the filter stays put. On Mac the clear button stays to the
+  right. Three shared tests passed. The Mac verification build succeeded,
+  and SlotIt Test was installed on the iPhone 13. A screen walkthrough is
+  still open.
 - Mac Week has **Remove This Visit…** in the visit’s right-click menu.
   iPhone Week and Month have a minus button on eligible future visits.
   The Mac verification build showed the menu item and confirmed and

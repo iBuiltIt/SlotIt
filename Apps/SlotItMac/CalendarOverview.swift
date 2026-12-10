@@ -152,41 +152,7 @@ extension CalendarPractice {
     }
 }
 
-struct CalendarClientFilter: View {
-    @Binding var query: String
-    let focus: FocusState<Bool>.Binding
 
-    var body: some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("Filter by client", text: $query)
-                .textFieldStyle(.plain)
-                .autocorrectionDisabled()
-                .focused(focus)
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    focus.wrappedValue = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear client filter")
-            }
-        }
-        .padding(.horizontal, 8)
-        .frame(height: 26)
-        .background(.background, in: .rect(cornerRadius: 7))
-        .overlay {
-            RoundedRectangle(cornerRadius: 7)
-                .strokeBorder(focus.wrappedValue ? Color.accentColor : Color.secondary.opacity(0.25),
-                              lineWidth: focus.wrappedValue ? 2 : 1)
-                .allowsHitTesting(false)
-        }
-    }
-}
 
 enum WeekVisitRemoval {
     case booking(Appointment)
@@ -224,24 +190,19 @@ private struct CalendarOverviewAppointment: Identifiable {
         self.isPaused = isPaused
         removal = .proposal(visit)
     }
+
+    var participantIDs: [UUID] {
+        group?.members.map(\.id) ?? [client.id]
+    }
 }
 
 private struct CalendarOverviewFilter {
-    let query: String
     let clientIDs: Set<UUID>
 
-    init(query: String, clients: [Client]) {
-        self.query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let trimmed = self.query
-        clientIDs = trimmed.isEmpty ? [] : Set(clients.lazy.filter { $0.matchesName(trimmed) }.map(\.id))
-    }
+    var isActive: Bool { !clientIDs.isEmpty }
 
     func matches(_ appointment: CalendarOverviewAppointment) -> Bool {
-        if query.isEmpty || appointment.name.localizedStandardContains(query) { return true }
-        if let group = appointment.group {
-            return group.members.contains { clientIDs.contains($0.id) || $0.name.localizedStandardContains(query) }
-        }
-        return clientIDs.contains(appointment.client.id) || appointment.client.matchesName(query)
+        ClientViewFilter.includes(appointment.participantIDs, selected: clientIDs)
     }
 }
 
@@ -482,7 +443,7 @@ struct WeekCalendarView: View {
     let week: CalendarWeek
     let practice: CalendarPractice
     @Binding var selection: Date
-    let query: String
+    let clientIDs: Set<UUID>
     let openDay: (Date) -> Void
     let openVisit: (UUID, Date) -> Void
     let removeVisit: (WeekVisitRemoval) -> Void
@@ -496,7 +457,7 @@ struct WeekCalendarView: View {
     }
 
     var body: some View {
-        let filter = CalendarOverviewFilter(query: query, clients: practice.clients)
+        let filter = CalendarOverviewFilter(clientIDs: clientIDs)
         let days = week.dates.map { CalendarOverviewDay(date: $0, practice: practice, filter: filter) }
         let entriesByDay = Dictionary(uniqueKeysWithValues: days.map { ($0.id, $0.weekEntries) })
         VStack(alignment: .leading, spacing: 8) {
@@ -539,7 +500,7 @@ struct WeekCalendarView: View {
                         .allowsHitTesting(false)
                 }
             }
-            if !filter.query.isEmpty, days.allSatisfy({ $0.appointments.isEmpty }) {
+            if filter.isActive, days.allSatisfy({ $0.appointments.isEmpty }) {
                 Text("No matching appointments this week.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -631,7 +592,7 @@ struct MonthCalendarView: View {
     let month: CalendarMonth
     let practice: CalendarPractice
     @Binding var selection: Date
-    let query: String
+    let clientIDs: Set<UUID>
     let openDay: (Date) -> Void
     let openVisit: (UUID, Date) -> Void
 
@@ -645,7 +606,7 @@ struct MonthCalendarView: View {
     }
 
     var body: some View {
-        let filter = CalendarOverviewFilter(query: query, clients: practice.clients)
+        let filter = CalendarOverviewFilter(clientIDs: clientIDs)
         let weeks = month.weeks.map { week in
             week.map { date in date.map { CalendarOverviewDay(date: $0, practice: practice, filter: filter) } }
         }
@@ -664,7 +625,7 @@ struct MonthCalendarView: View {
                     .strokeBorder(.quaternary)
                     .allowsHitTesting(false)
             }
-            if !filter.query.isEmpty, weeks.joined().allSatisfy({ $0?.appointments.isEmpty ?? true }) {
+            if filter.isActive, weeks.joined().allSatisfy({ $0?.appointments.isEmpty ?? true }) {
                 Text("No matching appointments this month.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

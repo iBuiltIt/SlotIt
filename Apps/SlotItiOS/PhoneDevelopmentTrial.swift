@@ -361,6 +361,7 @@ struct PhoneDevelopmentTrial: View {
         return PhoneCalendarView(practice: practice, dataRevision: revision, scheduleHistory: scheduleHistory,
                                  writesEnabled: { canEditWorkspace }, onLocalEdit: localEdit) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
+                    visibleClientIDs: day.visibleClientIDs,
                     dataRevision: revision, scheduleHistory: scheduleHistory, developmentSync: true,
                     includesScopedRecurringPlanRoots: sync.cachedBinding != nil,
                     writesEnabled: { canEditWorkspace },

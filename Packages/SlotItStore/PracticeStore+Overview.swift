@@ -52,6 +52,9 @@ extension PracticeStore {
                 guard time.start < period.end && time.end > period.start else { return nil }
                 let subject: PracticeOverview.Subject = group.map { .group($0.id) } ?? .client(host)
                 let name = group?.name ?? people[host]?.client.name ?? "Client"
+                var participants = Set(rows.map(\.clientID))
+                participants.insert(host)
+                if let group { participants.formUnion(group.members.map(\.id)) }
                 let issues = Set(rows.flatMap { $0.visit.issues })
                 var flags = Set<PracticeOverview.Issue>()
                 if !issues.isDisjoint(with: [.needsPayment, .overage]) { flags.insert(.payment) }
@@ -113,9 +116,9 @@ extension PracticeStore {
                         }
                     }
                 }
-                return PracticeOverview.Visit(id: visit.id, subject: subject, name: name, time: time,
-                    calendarDate: calendarDate, status: status, issues: flags, earned: earned,
-                    forecast: forecast, in: period, asOf: cutoff)
+                return PracticeOverview.Visit(id: visit.id, subject: subject, name: name,
+                    participantIDs: participants, time: time, calendarDate: calendarDate, status: status,
+                    issues: flags, earned: earned, forecast: forecast, in: period, asOf: cutoff)
             }
             return PracticeOverview(visits: visits, currency: pricing?.currency ?? .canadianDollar, asOf: cutoff)
         }

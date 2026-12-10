@@ -87,15 +87,12 @@ struct PhoneCalendarProjection: Sendable {
         let visitID: UUID?
         let name: String
         let clientNames: [String]
+        let participantIDs: Set<UUID>
         let time: AppointmentTime
         let status: Status
         let isRepeating: Bool
         let isLocked: Bool
         var removal: Removal? = nil
-
-        func matches(_ query: String) -> Bool {
-            query.isEmpty || name.localizedStandardContains(query) || clientNames.contains { $0.localizedStandardContains(query) }
-        }
     }
 
     struct Day: Identifiable, Sendable {
@@ -105,8 +102,9 @@ struct PhoneCalendarProjection: Sendable {
 
         var id: Date { date }
 
-        func matching(_ query: String) -> Day {
-            Day(date: date, visits: visits.filter { $0.matches(query) }, blackouts: blackouts)
+        func matching(_ clientIDs: Set<UUID>) -> Day {
+            Day(date: date, visits: visits.filter { ClientViewFilter.includes($0.participantIDs, selected: clientIDs) },
+                blackouts: blackouts)
         }
     }
 
@@ -130,6 +128,12 @@ struct PhoneCalendarProjection: Sendable {
         let unrecorded = includesRemoval ? try store.unrecordedBookingIDs(Set(bookings.lazy
             .filter { $0.time.start < lastDay && $0.time.end > firstDay }.map(\.id))) : []
         var visits = [String: [Visit]]()
+
+        func participantIDs(for roster: GroupRoster?, solo: Client?) -> Set<UUID> {
+            if let roster { return Set(roster.members.map(\.id)) }
+            if let solo { return [solo.id] }
+            return []
+        }
 
         func names(for roster: GroupRoster?, solo: Client?) -> [String] {
             // Match names from the saved roster as well as the current client profiles.
@@ -164,8 +168,9 @@ struct PhoneCalendarProjection: Sendable {
                 .booking(booking, revisions: state.headIDs.union(state.confirmationIDs))
             } else { nil }
             add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
-                      clientNames: names(for: booking.group, solo: booking.client), time: booking.time, status: status,
-                      isRepeating: repeating, isLocked: locked, removal: removal))
+                      clientNames: names(for: booking.group, solo: booking.client),
+                      participantIDs: participantIDs(for: booking.group, solo: booking.client),
+                      time: booking.time, status: status, isRepeating: repeating, isLocked: locked, removal: removal))
         }
 
         for state in states.values where state.phase == .conflict {
@@ -173,8 +178,9 @@ struct PhoneCalendarProjection: Sendable {
             for held in state.heldTimes {
                 let name = state.group?.name ?? client?.name ?? "Visit"
                 add(Visit(id: "\(state.id)-\(held.start.timeIntervalSince1970)-\(held.duration)", visitID: nil,
-                          name: name, clientNames: names(for: state.group, solo: client), time: held, status: .hold,
-                          isRepeating: false, isLocked: false))
+                          name: name, clientNames: names(for: state.group, solo: client),
+                          participantIDs: participantIDs(for: state.group, solo: client),
+                          time: held, status: .hold, isRepeating: false, isLocked: false))
             }
         }
 
@@ -185,8 +191,9 @@ struct PhoneCalendarProjection: Sendable {
                 for visit in projections {
                     guard let time = visit.time else { continue }
                     add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
-                              clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client), time: time,
-                              status: blocks.contains { $0.overlaps(time) } ? .paused : status,
+                              clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client),
+                              participantIDs: participantIDs(for: visit.slot.group?.roster, solo: visit.slot.client),
+                              time: time, status: blocks.contains { $0.overlaps(time) } ? .paused : status,
                               isRepeating: true, isLocked: false, removal: includesRemoval ? .proposal(visit) : nil))
                 }
             }

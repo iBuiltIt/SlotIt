@@ -198,12 +198,13 @@ struct CalendarView: View {
         let name: String
         let times: [AppointmentTime]
         let hasPrepaidReview: Bool
+        let participantIDs: [UUID]
     }
 
     let practice: CalendarPractice
     @Binding var day: Date
     @Binding var mode: CalendarDisplayMode
-    @Binding var clientFilter: String
+    @Binding var clientFilter: ClientViewFilter
     @Binding var dayJump: DayTimelineJump?
     let createClient: () -> Void
     let openClients: () -> Void
@@ -287,10 +288,10 @@ struct CalendarView: View {
                 .padding(.vertical, mode == .day ? 22 : 16)
             Divider()
             if let week {
-                WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter,
+                WeekCalendarView(week: week, practice: practice, selection: $day, clientIDs: clientFilter.applied,
                                  openDay: openDay, openVisit: openVisit, removeVisit: removeWeekVisit)
             } else if let month {
-                MonthCalendarView(month: month, practice: practice, selection: $day, query: clientFilter,
+                MonthCalendarView(month: month, practice: practice, selection: $day, clientIDs: clientFilter.applied,
                                   openDay: openDay, openVisit: openVisit)
             } else if let year {
                 YearCalendarView(year: year, selection: $day) { date in
@@ -338,6 +339,9 @@ struct CalendarView: View {
         .focusedSceneValue(\.calendarActions, calendarActions)
         .focusedSceneValue(\.periodNavigation, PeriodNavigation(mode: mode,
             page: sheetParent == nil && !clientFilterFocused ? { page(by: $0) } : nil))
+        .onChange(of: clientFilter.chooserOpen) { _, open in
+            if !open { clientFilterFocused = false }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willBeginSheetNotification)) { notification in
             if let window = notification.object as? NSWindow, window === NSApp.mainWindow {
                 sheetParent = window
@@ -477,7 +481,8 @@ struct CalendarView: View {
             if holdsFailed {
                 RefreshNotice("Couldn’t check the latest booking conflicts.", action: "Retry Conflicts") { holdRetry += 1 }
             }
-            if !holds.isEmpty { bookingHoldList(holds) }
+            let visibleHolds = holds.filter { clientFilter.includes($0.participantIDs) }
+            if !visibleHolds.isEmpty { bookingHoldList(visibleHolds) }
             if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
                 ContentUnavailableView {
                     Label("No appointments", systemImage: "calendar")
@@ -487,10 +492,12 @@ struct CalendarView: View {
                 .contextMenu { backgroundActions }
             } else if let interval,
                       let previews = dayPreviews, previews.query.day == interval.start {
-                timeline(interval, appointments: dayAppointments, proposals: previews.visits, blackouts: blackouts,
-                         conflictIDs: Set(holds.map(\.id)))
+                let visibleAppointments = dayAppointments.filter { clientFilter.includes($0.participantIDs) }
+                let visibleProposals = previews.visits.filter { clientFilter.includes($0.visit.slot.participantIDs) }
+                timeline(interval, appointments: visibleAppointments, proposals: visibleProposals, blackouts: blackouts,
+                         conflictIDs: Set(visibleHolds.map(\.id)))
                     .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.ledgerRevision]) {
-                        await loadSessionNotes(for: dayAppointments, proposals: previews.visits.map(\.visit))
+                        await loadSessionNotes(for: visibleAppointments, proposals: visibleProposals.map(\.visit))
                     }
                     .id(interval.start)
             }
@@ -569,7 +576,8 @@ struct CalendarView: View {
                     }
                     #endif
                     return BookingHold(id: state.id, name: state.group?.name ?? names[state.clientID] ?? "Booking",
-                                       times: times, hasPrepaidReview: hasPrepaidReview)
+                                       times: times, hasPrepaidReview: hasPrepaidReview,
+                                       participantIDs: state.participantIDs)
                 }.sorted { ($0.times[0].start, $0.id.uuidString) < ($1.times[0].start, $1.id.uuidString) }
             }
             guard !Task.isCancelled else { return }
@@ -681,37 +689,40 @@ struct CalendarView: View {
 
     private func header(title: String, calendar: Calendar) -> some View {
         let unit = mode.rawValue.lowercased()
-        return HStack(spacing: 14) {
-            HStack(spacing: 6) {
-                Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
-                    .accessibilityLabel("Previous \(unit)")
-                    .help("Previous \(unit) (⌥←)")
-                DatePicker("Calendar date", selection: $day, displayedComponents: .date)
-                    .datePickerStyle(.compact)
-                    .labelsHidden()
-                    .fixedSize()
-                    .environment(\.calendar, calendar)
-                Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
-                    .accessibilityLabel("Next \(unit)")
-                    .help("Next \(unit) (⌥→)")
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 14) {
+                HStack(spacing: 6) {
+                    Button { page(by: -1) } label: { Image(systemName: "chevron.left") }
+                        .accessibilityLabel("Previous \(unit)")
+                        .help("Previous \(unit) (⌥←)")
+                    DatePicker("Calendar date", selection: $day, displayedComponents: .date)
+                        .datePickerStyle(.compact)
+                        .labelsHidden()
+                        .fixedSize()
+                        .environment(\.calendar, calendar)
+                    Button { page(by: 1) } label: { Image(systemName: "chevron.right") }
+                        .accessibilityLabel("Next \(unit)")
+                        .help("Next \(unit) (⌥→)")
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(title)
+                        .font(.title2.weight(.semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .accessibilityAddTraits(.isHeader)
+                    CalendarPracticeTimeNote(practiceTimeZone: calendar.timeZone)
+                }
+                .layoutPriority(1)
+                Button("Today") {
+                    let now = Date.now
+                    if mode != .day || !calendar.isDate(day, inSameDayAs: now) { day = now }
+                    dayJump = mode == .day ? .now : nil
+                }
+                ClientFilterButtons(filter: $clientFilter)
             }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .accessibilityAddTraits(.isHeader)
-                CalendarPracticeTimeNote(practiceTimeZone: calendar.timeZone)
-            }
-            .layoutPriority(1)
-            Button("Today") {
-                let now = Date.now
-                if mode != .day || !calendar.isDate(day, inSameDayAs: now) { day = now }
-                dayJump = mode == .day ? .now : nil
-            }
-            if mode == .week || mode == .month {
-                CalendarClientFilter(query: $clientFilter, focus: $clientFilterFocused)
-                    .frame(minWidth: 124, idealWidth: 228, maxWidth: 228)
+            if clientFilter.chooserOpen {
+                ClientFilterChooser(filter: $clientFilter, clients: practice.activeClients,
+                                    searchFocused: $clientFilterFocused)
             }
         }
     }

@@ -1,3 +1,4 @@
+import SlotItDomain
 import SwiftUI
 import SlotItStore
 #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
@@ -266,6 +267,7 @@ final class PhoneWorkspaceNavigation {
 
     private(set) var page = PhoneWorkspacePage.calendar
     var calendar: PhoneCalendarPosition?
+    var clientFilter = ClientViewFilter()
     private(set) var clients: [PhoneClientDestination] = []
     private var backLocations: [Location] = []
     private var forwardLocations: [Location] = []
@@ -683,6 +685,7 @@ private struct PhonePracticeTabs: View {
         PhoneCalendarView(practice: practice, dataRevision: dataRevision, scheduleHistory: scheduleHistory,
                           onLocalEdit: { dataRevision += 1 }) { selection in
             DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
+                    visibleClientIDs: selection.visibleClientIDs,
                     dataRevision: dataRevision, scheduleHistory: scheduleHistory,
                     onLocalEdit: { dataRevision += 1 }, onOpenClient: { id, visitID in
                         navigation.openClient(id, fromVisit: visitID)

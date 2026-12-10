@@ -85,6 +85,8 @@ public struct BookingState: Identifiable, Equatable, Sendable {
 
     public var group: GroupRoster? { heads.first?.group }
 
+    public var participantIDs: [UUID] { group?.members.map(\.id) ?? [clientID] }
+
     public var headIDs: Set<UUID> { Set(heads.map(\.id)) }
     public var occupiedTimes: [AppointmentTime] {
         time.map { [$0] } ?? heldTimes

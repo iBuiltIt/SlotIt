@@ -18,8 +18,6 @@ struct PhoneCalendarPosition {
     }
 
     var page: Page
-    var filter = ""
-    var showingFilter = false
 
     init(date: Date) {
         page = Page(period: .day, date: date)
@@ -29,6 +27,7 @@ struct PhoneCalendarPosition {
 struct PhoneCalendarDaySelection {
     let date: Binding<Date>
     let visitID: UUID?
+    var visibleClientIDs: Set<UUID> = []
 }
 
 struct PhoneCalendarView<DayContent: View>: View {
@@ -66,14 +65,8 @@ struct PhoneCalendarView<DayContent: View>: View {
         nonmutating set { position.page = newValue }
     }
 
-    private var filter: String {
-        get { position.filter }
-        nonmutating set { position.filter = newValue }
-    }
-
-    private var showingFilter: Bool {
-        get { position.showingFilter }
-        nonmutating set { position.showingFilter = newValue }
+    private var clientFilter: Binding<ClientViewFilter> {
+        Binding(get: { history.clientFilter }, set: { history.clientFilter = $0 })
     }
 
     private struct LoadKey: Equatable {
@@ -119,16 +112,10 @@ struct PhoneCalendarView<DayContent: View>: View {
                         Button("Today", action: showToday)
                             .accessibilityIdentifier(pagingID("today"))
                     }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        ClientFilterButtons(filter: clientFilter)
+                    }
                     if page.period == .week || page.period == .month {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button {
-                                showingFilter.toggle()
-                            } label: {
-                                Label("Filter by client", systemImage: filter.isEmpty
-                                      ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                            }
-                            .accessibilityIdentifier("calendar.filter")
-                        }
                         if canEditSchedule, let scheduleHistory, scheduleHistory.undoTitle != nil || scheduleHistory.redoTitle != nil {
                             ToolbarItem(placement: .topBarTrailing) {
                                 scheduleActions(scheduleHistory)
@@ -193,14 +180,8 @@ struct PhoneCalendarView<DayContent: View>: View {
             .accessibilityIdentifier("calendar.period")
             .padding(.horizontal)
             .padding(.vertical, 8)
-            if showingFilter && (page.period == .week || page.period == .month) {
-                HStack {
-                    TextField("Filter by client", text: Binding(get: { filter }, set: { filter = $0 }))
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("calendar.filter.query")
-                    if !filter.isEmpty { Button("Clear") { filter = "" } }
-                }
-                .padding([.horizontal, .bottom])
+            if clientFilter.wrappedValue.chooserOpen {
+                PhoneClientFilterChooser(practice: practice, filter: clientFilter, dataRevision: dataRevision)
             }
             Divider()
         }
@@ -278,11 +259,11 @@ struct PhoneCalendarView<DayContent: View>: View {
     private var content: some View {
         switch page.period {
         case .day:
-            dayContent(PhoneCalendarDaySelection(date: Binding(get: { page.date }, set: setDate), visitID: page.visitID))
+            dayContent(PhoneCalendarDaySelection(date: Binding(get: { page.date }, set: setDate), visitID: page.visitID,
+                                                 visibleClientIDs: clientFilter.wrappedValue.applied))
         case .week, .month:
             if let display, displayedKey == key {
-                let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-                let days = display.days.map { $0.matching(query) }
+                let days = display.days.map { $0.matching(clientFilter.wrappedValue.applied) }
                 let requestRemoval: ((PhoneCalendarProjection.Visit) -> Void)? = canEditSchedule ? { removal = $0 } : nil
                 if page.period == .week {
                     PhoneCalendarWeekView(days: days, selected: page.date, calendar: calendar,
@@ -448,6 +429,78 @@ struct PhoneCalendarView<DayContent: View>: View {
         var next = position
         next.page = destination
         history.openCalendar(next)
+    }
+}
+
+struct PhoneClientFilterChooser: View {
+    let practice: PhonePractice
+    @Binding var filter: ClientViewFilter
+    var dataRevision: Int
+    var includesHorizontalPadding = true
+    @State private var clients: [Client] = []
+    @State private var loaded = false
+    @State private var failed = false
+    @State private var retry = 0
+    @FocusState private var searchFocused: Bool
+
+    private struct LoadKey: Equatable {
+        let open: Bool
+        let revision: Int
+        let retry: Int
+    }
+
+    var body: some View {
+        Group {
+            if failed {
+                HStack {
+                    Text("Couldn’t load clients.")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Try Again") {
+                        failed = false
+                        retry += 1
+                    }
+                }
+                .padding(.bottom)
+                .modifier(PhoneClientFilterPadding(includesHorizontalPadding: includesHorizontalPadding))
+            } else if !loaded {
+                ProgressView("Loading clients")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom)
+                    .modifier(PhoneClientFilterPadding(includesHorizontalPadding: includesHorizontalPadding))
+            } else {
+                ClientFilterChooser(filter: $filter, clients: clients, searchFocused: $searchFocused, fillsWidth: true)
+                    .padding(.bottom)
+                    .modifier(PhoneClientFilterPadding(includesHorizontalPadding: includesHorizontalPadding))
+            }
+        }
+        .task(id: LoadKey(open: filter.chooserOpen, revision: dataRevision, retry: retry)) {
+            guard filter.chooserOpen else { return }
+            let today = AppointmentTime.dayKey(practice.now, in: practice.calendar)
+            do {
+                let found = try await practice.reader.read { try $0.clients() }
+                guard !Task.isCancelled else { return }
+                clients = found.filter { !$0.isArchived(on: today) }
+                loaded = true
+                failed = false
+            } catch is CancellationError {
+                return
+            } catch {
+                if !Task.isCancelled { failed = true }
+            }
+        }
+    }
+}
+
+private struct PhoneClientFilterPadding: ViewModifier {
+    let includesHorizontalPadding: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if includesHorizontalPadding {
+            content.padding(.horizontal)
+        } else {
+            content
+        }
     }
 }
 

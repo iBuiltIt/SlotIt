@@ -422,7 +422,7 @@ struct WorkspaceView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var day = Date.now
     @State private var calendarMode = CalendarDisplayMode.day
-    @State private var calendarClientFilter = ""
+    @State private var clientFilter = ClientViewFilter()
     @State private var dayJump: DayTimelineJump? = .now
     @State private var overviewDate = Date.now
     @State private var overviewMode = CalendarDisplayMode.week
@@ -500,7 +500,7 @@ struct WorkspaceView: View {
             switch activePlanning?.source ?? route {
             case .calendar, .calendarPosition, .calendarVisit:
                 CalendarView(practice: practice, day: $day, mode: $calendarMode,
-                             clientFilter: $calendarClientFilter, dayJump: $dayJump,
+                             clientFilter: $clientFilter, dayJump: $dayJump,
                              createClient: createClient,
                              openClients: openClients, openVisitClient: openVisitClient, openPlanning: openPlannedAttendees,
                              openDate: { mode, date in
@@ -511,6 +511,7 @@ struct WorkspaceView: View {
                              })
             case .overview:
                 PracticeOverviewView(practice: practice, day: $overviewDate, mode: overviewMode,
+                                     clientFilter: $clientFilter,
                                      expandedSubjects: $expandedOverviewSubjects, visitToReveal: $overviewVisitToReveal,
                                      showInCalendar: showOverviewVisit)
             case .clients, .newClient:

@@ -86,6 +86,21 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- Mac and iPhone Day Calendar and Overview chapters. Explain the filter
+  button on Day, Week, Month, Year, and Overview. Choosing clients turns
+  their names blue, search narrows the list by name or nickname, and closing
+  the list applies the choice. Clear removes it. A group visit stays when a
+  selected client is in the group. Blackouts stay visible. Year does not
+  list visits. The Mac Day Calendar chapter currently tells the reader to
+  type a name in Week or Month. Update Mac `calendar-week.png` to show the
+  filled filter button with its clear control on the right, and a week
+  limited to Sam Reed, with the blackout still visible and the old search
+  field gone. On iPhone the clear control sits to the left of the filter
+  button. Add the filter button beside **Today** on Mac `overview-live.png`,
+  `mac-overview-payments-off.png`, and `overview-month.png`, and in the
+  iPhone toolbar on `ios-overview.png`, `ios-overview-payments-off.png`,
+  `ios-overview-visit.png`, and `ios-calendar-periods.png`. Keep each
+  picture’s current visits and totals.
 - Mac and iPhone Day Calendar chapters. Show **Remove This Visit…** in the
   Mac Week right-click menu and the minus button on future iPhone Week and
   Month cards. Explain how to confirm one occurrence and undo from the same

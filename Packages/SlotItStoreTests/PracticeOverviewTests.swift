@@ -326,7 +326,7 @@ func overviewCountsOnlyPlacedRepeats(monthlyIsBooked: Bool) throws {
     #expect(monday.totals.expected[cad] == 10_000)
 }
 
-private final class OverviewPractice {
+final class OverviewPractice {
     private let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     private var database: URL { directory.appending(path: "Practice.sqlite") }
     private let zone = TimeZone(identifier: "America/Vancouver") ?? .gmt
