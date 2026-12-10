@@ -24,7 +24,7 @@ When you open a client’s **History**, SlotIt selects **Needs Attention** if th
 
 ![History: Sam Reed above a 60-minute visit at 4 p.m. The row shows Needs Payment and No under Charged.](images/client-history.png "Read across to Charged to see whether Sam used a session.")
 
-**Scheduled** shows upcoming visits and visits in progress, earliest first. It includes usual repeating times. For a repeat farther ahead, enter a full date or choose **Show Later Repeats**.
+**Scheduled** shows upcoming visits and visits in progress, earliest first. It includes usual repeating times. When a usual repeating time is farther ahead, enter a full date or choose **Show Later Repeats**.
 
 **Needs Attention** shows visits waiting for something, such as attendance or payment. A booked visit that finished earlier today appears here until you record what happened. A usual time that passed without a booking or attendance leaves no past visit to look up.
 

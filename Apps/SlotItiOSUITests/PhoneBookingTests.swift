@@ -1429,6 +1429,65 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testShowsLaterRepeatsOnlyWhenAnotherRepeatingTimeExists() {
+        let app = launchSamplePractice()
+        _ = bookMorningVisit(at: 540, in: app)
+        openNeedsAttention(in: app)
+        assertNoLaterRepeats(in: app)
+        let filter = element("session-log-filter", in: app)
+        filter.tap()
+        labelled("Scheduled", in: app).tap()
+        assertNoLaterRepeats(in: app)
+        filter.tap()
+        labelled("All Sessions", in: app).tap()
+        assertNoLaterRepeats(in: app)
+
+        openWorkspacePage("Calendar", in: app)
+        let opening = element("day.open.600", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8), app.debugDescription)
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        element("standing.repeat", in: app).tap()
+        labelled("Weekly", in: app).tap()
+        app.buttons["booking.save"].tap()
+        XCTAssertTrue(visits(in: app).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+
+        openNeedsAttention(in: app)
+        assertNoLaterRepeats(in: app)
+        filter.tap()
+        labelled("Scheduled", in: app).tap()
+        let search = app.searchFields["Search sessions"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5), app.debugDescription)
+        search.tap()
+        search.typeText("Mar")
+        let later = labelled("Show Later Repeats", in: app)
+        XCTAssertTrue(later.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(showsMarchFourth(in: app))
+        filter.tap()
+        labelled("All Sessions", in: app).tap()
+        XCTAssertTrue(later.waitForExistence(timeout: 8))
+        filter.tap()
+        labelled("Scheduled", in: app).tap()
+        later.tap()
+        XCTAssertTrue(showsMarchFourth(in: app), app.debugDescription)
+        XCTAssertTrue(later.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    private func assertNoLaterRepeats(in app: XCUIApplication) {
+        let ready = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier BEGINSWITH %@ OR label == %@ OR label == %@",
+                        "history-visit-", "No scheduled sessions", "No sessions")).firstMatch
+        XCTAssertTrue(ready.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(labelled("Show Later Repeats", in: app).exists)
+    }
+
+    @MainActor
+    private func showsMarchFourth(in app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "Mar 4, 2027")).firstMatch.exists
+    }
+
+    @MainActor
     func testRestoresSkippedVisitFromHistory() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)

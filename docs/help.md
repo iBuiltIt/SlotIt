@@ -86,6 +86,10 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- iPhone History chapter. Update `ios-clients-history.png` so **Needs
+  Attention** for Avery’s December 3 visit does not show **Show Later
+  Repeats**. Keep the search field, **Sessions left**, the visit, and Back
+  and Forward.
 - Mac and iPhone Day Calendar and Overview chapters. Explain the filter
   button on Day, Week, Month, Year, and Overview. Choosing clients turns
   their names blue, search narrows the list by name or nickname, and closing

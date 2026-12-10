@@ -147,6 +147,7 @@ struct SessionsView: View {
 
     @State private var refresh = 0
     @State private var visits: [SessionVisit]?
+    @State private var laterRepeats: [SessionVisit] = []
     @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var daysAhead = PracticeStore.sessionProjectionDays
     @State private var loadFailed = false
@@ -381,7 +382,7 @@ struct SessionsView: View {
                 }
             }
 
-            if filter == .scheduled || filter == .all {
+            if showsLaterRepeats(asOf: now) {
                 HStack {
                     Spacer()
                     Button("Show Later Repeats") {
@@ -982,13 +983,10 @@ struct SessionsView: View {
             #if DEBUG || SLOTIT_CUSTOMER_SYNC
             let prepaidAccess = query.canReviewPrepaid ? prepaidReviewAccess : nil
             #endif
-            let (rows, menus, plans, conflicts, prepaidReviews, hasBillingHistory) = try await practice.reader.read { store in
-                var days: [Date] = []
-                if query.daysAhead > 0 {
-                    days = store.sessionProjectionDates(asOf: .now, daysAhead: query.daysAhead)
-                    if let date = query.searchDay, let first = days.first, date >= first { days.append(date) }
-                }
-                let visits = try store.sessionVisits(for: query.clientID, projecting: days, includingBilling: query.showsBilling)
+            let (rows, laterRows, menus, plans, conflicts, prepaidReviews, hasBillingHistory) = try await practice.reader.read { store in
+                let list = try store.sessionVisitList(for: query.clientID, daysAhead: query.daysAhead,
+                    searchDay: query.searchDay, includingBilling: query.showsBilling, asOf: .now)
+                let visits = list.visits
                 let recorded = Set(visits.filter { $0.outcome != nil }.map(\.id))
                 let soloConflicts = Set(visits.compactMap { row -> UUID? in
                     guard row.issues.contains(.attendanceReview), case .booking(let booking) = row.source,
@@ -1004,11 +1002,12 @@ struct SessionsView: View {
                     }
                 }
                 #endif
-                return (visits, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(),
+                return (visits, list.laterRepeats, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(),
                         soloConflicts, prepaidReviews, try store.hasBillingHistory(for: query.clientID))
             }
             guard !Task.isCancelled, query == request else { return }
             visits = rows
+            laterRepeats = laterRows
             self.hasBillingHistory = hasBillingHistory
             corrections = menus
             if let plans { attendeePlans = plans }
@@ -1020,7 +1019,19 @@ struct SessionsView: View {
             loadFailed = false
         } catch {
             guard !Task.isCancelled, query == request else { return }
+            laterRepeats = []
             loadFailed = true
+        }
+    }
+
+    private func showsLaterRepeats(asOf now: Date) -> Bool {
+        guard filter == .scheduled || filter == .all else { return false }
+        return laterRepeats.contains { row in
+            let categories = categories(for: row, asOf: now)
+            let isVisible = filter == .all
+                ? !categories.isEmpty || !row.attentionIssues(at: now).isEmpty
+                : categories.contains(filter)
+            return isVisible && matches(row, categories: categories, asOf: now)
         }
     }
 

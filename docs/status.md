@@ -4,6 +4,14 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- **Show Later Repeats** appears on Mac and iPhone **Scheduled** and **All
+  Sessions** only when the next 90 days would add a repeating time that is
+  not already listed. A client with no continuing schedule, such as one
+  cancelled appointment, does not see it. **Needs Attention** does not show
+  it. The first 90 days of unbooked repeats still load there. The store
+  test checked a weekly schedule, a single booking, and a searched date.
+  The simulator hid the button for a one-off visit, then showed it for a
+  weekly appointment and added March 4 when tapped.
 - iPhone History shows **Restore Visit** for a skipped standing visit and
   **Restore Booking** for an individually cancelled booking, using the same
   rules as the Mac. A History row hides **…** when that menu would be empty.

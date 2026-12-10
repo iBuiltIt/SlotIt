@@ -43,6 +43,7 @@ struct PhoneClientHistoryView: View {
     private var filter: Filter { reading.filter }
     private var search: String { reading.search }
     @State private var visits: [SessionVisit]?
+    @State private var laterRepeats: [SessionVisit] = []
     @State private var standingSlots: [StandingSlot] = []
     @State private var balance: SessionBalance?
     @State private var loadFailed = false
@@ -347,7 +348,7 @@ struct PhoneClientHistoryView: View {
                     visitRow(visit, asOf: now)
                         .id(visit.id)
                 }
-                if filter.includesRepeats {
+                if showsLaterRepeats(asOf: now) {
                     Button("Show Later Repeats") { daysAhead += PracticeStore.sessionProjectionDays }
                 }
             } else if !loadFailed {
@@ -869,6 +870,11 @@ struct PhoneClientHistoryView: View {
         return labels
     }
 
+    private func showsLaterRepeats(asOf now: Date) -> Bool {
+        guard filter == .scheduled || filter == .all else { return false }
+        return !visible(laterRepeats, asOf: now).isEmpty
+    }
+
     private func categories(of visit: SessionVisit, asOf now: Date) -> Set<Filter> {
         if case .proposal = visit.source, visit.time.end <= now { return [] }
         var matches: Set<Filter> = [.all]
@@ -941,15 +947,10 @@ struct PhoneClientHistoryView: View {
         let cutoff = practice.now
         let clientID = client.id
         do {
-            let (visits, balance, availability, hasBillingHistory, standingSlots) = try await practice.reader.read { store in
-                var days: [Date] = []
-                if request.daysAhead > 0 {
-                    days = store.sessionProjectionDates(asOf: cutoff, daysAhead: request.daysAhead)
-                    if let date = request.searchDay, let first = days.first, date >= first, !days.contains(date) {
-                        days.append(date)
-                    }
-                }
-                let visits = try store.sessionVisits(for: clientID, projecting: days, includingBilling: request.showsBilling)
+            let (visits, laterRepeats, balance, availability, hasBillingHistory, standingSlots) = try await practice.reader.read { store in
+                let list = try store.sessionVisitList(for: clientID, daysAhead: request.daysAhead,
+                    searchDay: request.searchDay, includingBilling: request.showsBilling, asOf: cutoff)
+                let visits = list.visits
                 let plans = visits.isEmpty ? [] : (try? store.dayAttendeePlans().conflicts) ?? []
                 let conflicts = visits.compactMap { visit -> UUID? in
                     guard visit.issues.contains(.attendanceReview), case .booking(let booking) = visit.source,
@@ -961,13 +962,14 @@ struct PhoneClientHistoryView: View {
                 let paymentIDs = try reviewIDs.isEmpty ? [] : store.groupAttendanceReviews().compactMap { id, review in
                     reviewIDs.contains(id) && review.requiresPaymentChoice ? id : nil
                 }
-                return (visits, try store.sessionBalance(for: clientID),
+                return (visits, list.laterRepeats, try store.sessionBalance(for: clientID),
                         ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts), groupPayments: Set(paymentIDs)),
                         try store.hasBillingHistory(for: clientID),
                         try store.standingSlots())
             }
             guard !Task.isCancelled, request == self.request else { return }
             self.visits = visits
+            self.laterRepeats = laterRepeats
             self.standingSlots = standingSlots
             self.balance = balance
             self.hasBillingHistory = hasBillingHistory
@@ -977,6 +979,7 @@ struct PhoneClientHistoryView: View {
             PhoneVerificationLoadTiming.record(.history, since: start)
         } catch {
             guard !Task.isCancelled, request == self.request else { return }
+            laterRepeats = []
             loadFailed = true
         }
     }

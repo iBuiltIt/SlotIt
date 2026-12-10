@@ -2,6 +2,11 @@ import Foundation
 import SlotItDomain
 import GRDB
 
+public struct SessionVisitList: Equatable, Sendable {
+    public let visits: [SessionVisit]
+    public let laterRepeats: [SessionVisit]
+}
+
 public struct SessionVisit: Identifiable, Equatable, Sendable {
     public enum Source: Equatable, Sendable {
         case booking(BookingState)
@@ -73,6 +78,41 @@ extension PracticeStore {
             try sessionVisits(for: clientID, projecting: days, asOf: cutoff,
                 includingBilling: includingBilling, in: $0)[clientID] ?? []
         }
+    }
+
+    /// `visits` holds bookings for every date and standing visits inside `daysAhead`.
+    /// `laterRepeats` holds unbooked standing visits in the following projection
+    /// window. A searched day beyond `daysAhead` stays in `visits`.
+    public func sessionVisitList(for clientID: UUID, daysAhead: Int, searchDay: Date? = nil,
+                                  includingBilling: Bool = false, asOf date: Date) throws -> SessionVisitList {
+        let calendar = sessionCalendar
+        var displayed: [Date] = []
+        var projected: [Date] = []
+        if daysAhead > 0 {
+            displayed = sessionProjectionDates(asOf: date, daysAhead: daysAhead)
+            projected = sessionProjectionDates(asOf: date, daysAhead: daysAhead + Self.sessionProjectionDays)
+            if let searchDay, let first = displayed.first, searchDay >= first {
+                let day = calendar.startOfDay(for: searchDay)
+                if !displayed.contains(where: { calendar.isDate($0, inSameDayAs: day) }) {
+                    displayed.append(day)
+                }
+                if !projected.contains(where: { calendar.isDate($0, inSameDayAs: day) }) {
+                    projected.append(day)
+                }
+            }
+        }
+        let rows = try sessionVisits(for: clientID, projecting: projected, includingBilling: includingBilling)
+        let displayedKeys = Set(displayed.map { AppointmentTime.dayKey($0, in: calendar) })
+        var visits: [SessionVisit] = []
+        var laterRepeats: [SessionVisit] = []
+        for row in rows {
+            if case .proposal = row.source, !displayedKeys.contains(row.time.civilDate) {
+                laterRepeats.append(row)
+            } else {
+                visits.append(row)
+            }
+        }
+        return SessionVisitList(visits: visits, laterRepeats: laterRepeats)
     }
 
     public func sessionAttentionSummary() throws -> (clientIDs: Set<UUID>, refreshAt: Date) {

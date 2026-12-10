@@ -18,7 +18,7 @@ On the card, **Available Sessions** shows what the person has left. Tap **Purcha
 
 Use **Search** below the History title. Enter a weekday, a full date or a name. Open **Show sessions** to change what you’re searching. SlotIt starts in **Needs Attention** when this client has an issue to check now.
 
-**History** shows attended visits and named drop-ins. **Scheduled** lists upcoming and in-progress visits. For farther dates on the standing schedule, tap **Show Later Repeats**. **Skipped and Cancelled** includes skipped visits, cancellations and no-shows. Open the visit’s actions there. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available. **All Sessions** searches across the lists, including visits you put to sleep.
+**History** shows attended visits and named drop-ins. **Scheduled** lists upcoming and in-progress visits. When a repeating time is further ahead, tap **Show Later Repeats**. **Skipped and Cancelled** includes skipped visits, cancellations and no-shows. Open the visit’s actions there. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available. **All Sessions** searches across the lists, including visits you put to sleep.
 
 Tap a visit or choose **Show in Calendar** from its actions to open the day. Tap **Back** to return to the same History filter, or **Forward** to reopen the visit. With iCloud connected, pull down in Clients or History to sync.
 
