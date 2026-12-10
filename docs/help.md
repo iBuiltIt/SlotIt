@@ -86,4 +86,9 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-No pending chapter or screenshot updates.
+- Mac Day (`manual/mac/day-calendar.md` and `manual/mac/attendance.md`) and
+  iPhone Day (`manual/ios/day-calendar.md` and `manual/ios/attendance.md`)
+  should say that a saved visit still names the drop-ins who came. Mac uses
+  **Drop-in:**. iPhone uses **Other attendees:**. The circle still shows the
+  headcount. No current picture shows a saved drop-in name, so no screenshot
+  is waiting.

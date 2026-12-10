@@ -104,6 +104,38 @@ public struct GroupAttendanceDecision: Equatable, Codable, Sendable {
     package func attendedDropInCount(in roster: GroupRoster) -> Int {
         attendeeIDs.subtracting(roster.members.map(\.id)).count + (guestCount ?? 0)
     }
+
+    /// People marked present who are not already named by the visit.
+    /// A planned person who is absent from `attendeeIDs` is left out.
+    public func presentDropIns(in roster: GroupRoster) -> PresentDropIns {
+        let members = Set(roster.members.map(\.id))
+        let people = Set(attendeeIDs.subtracting(members).map { id in
+            PresentDropIn(clientID: id, needsOwnPayment: attendeePayments[id] == .needsPayment)
+        })
+        return PresentDropIns(people: people, guests: guestCount ?? 0)
+    }
+}
+
+public struct PresentDropIn: Equatable, Hashable, Sendable {
+    public let clientID: UUID
+    public let needsOwnPayment: Bool
+
+    public init(clientID: UUID, needsOwnPayment: Bool) {
+        self.clientID = clientID
+        self.needsOwnPayment = needsOwnPayment
+    }
+}
+
+public struct PresentDropIns: Equatable, Sendable {
+    public let people: Set<PresentDropIn>
+    public let guests: Int
+
+    public var isEmpty: Bool { people.isEmpty && guests == 0 }
+
+    public init(people: Set<PresentDropIn>, guests: Int) {
+        self.people = people
+        self.guests = guests
+    }
 }
 
 public struct GroupAttendanceOperation: Equatable, Codable, Sendable {

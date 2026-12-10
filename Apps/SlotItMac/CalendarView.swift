@@ -2038,10 +2038,31 @@ private struct DayTimeline: View {
         }
     }
 
-    private func dropInLabel(for card: Card) -> String? {
-        let names = dropInNameList(card.id, card.roster, card.time.duration)
+    private func visibleDropIns(for card: Card, outcome: VisitAttendance?) -> [String] {
+        if let outcome, let decision = outcome.decision {
+            guard outcome.status != .noShow else { return [] }
+            return attendedDropInNames(card, decision)
+        }
+        return dropInNameList(card.id, card.roster, card.time.duration)
+    }
+
+    private func attendedDropInNames(_ card: Card, _ decision: GroupAttendanceDecision) -> [String] {
+        let present = decision.presentDropIns(in: card.roster)
+        let named = present.people.map { person -> (name: String, label: String) in
+            let name = practice.dropInName(.client(person.clientID))
+            return (name, person.needsOwnPayment ? "\(name) $!" : name)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.label)
+        return named + Array(repeating: "Guest", count: present.guests)
+    }
+
+    private func dropInLabel(for names: [String]) -> String? {
         guard !names.isEmpty else { return nil }
         return "Drop-in: \(names.joined(separator: ", "))"
+    }
+
+    private func dropInStatus(for card: Card, outcome: VisitAttendance?) -> String? {
+        if let outcome, outcome.decision == nil { return nil }
+        return dropInLabel(for: visibleDropIns(for: card, outcome: outcome))
     }
 
     private func bookingStatusLabels(for card: Card, outcome: VisitAttendance?) -> [String] {
@@ -2058,11 +2079,11 @@ private struct DayTimeline: View {
             default: outcome.status.rawValue
             }
         } else {
-            dropInLabel(for: card)
+            nil
         }
         let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
         let moveReview = attendanceMoveReviews.contains(card.id) ? "Moved visit needs review" : nil
-        return [scheduling, plan, moveReview, attendance].compactMap { $0 }
+        return [scheduling, plan, moveReview, attendance, dropInStatus(for: card, outcome: outcome)].compactMap { $0 }
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,
@@ -2074,7 +2095,7 @@ private struct DayTimeline: View {
                         compact: compact, locked: confirmed, attendedCount: showsAttendanceMark ? outcome?.attendedCount ?? 0 : 0,
                         paymentDue: tracksPayments && outcome?.hasPaymentIssue == true,
                         away: outcome == nil ? awayNames(card.id, card.roster) : nil,
-                        dropIns: dropInNameList(card.id, card.roster, card.time.duration))
+                        dropIns: visibleDropIns(for: card, outcome: outcome))
             Spacer(minLength: 0)
             if let remaining {
                 Text("\(sessionCountText(remaining)) left")

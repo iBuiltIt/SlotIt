@@ -787,10 +787,20 @@ struct DayView: View {
                            attendedCount: attendedCount, paymentDue: paymentDue, showsAttendanceMark: !allowsAttendance,
                            remainingCredit: remaining, singleLine: stackIcons)
                 if showsPracticeActions {
-                    if let group, roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
-                        PhoneAttendeeRosterSummary(state: roster, group: group,
-                                                   names: Dictionary(uniqueKeysWithValues: (currentDay?.clients ?? []).map { ($0.id, $0.name) }))
-                    } else if let label = roster.status.label {
+                    let clientNames = Dictionary(uniqueKeysWithValues: (currentDay?.clients ?? []).map { ($0.id, $0.name) })
+                    let listingRoster = group ?? GroupRoster(id: clientID, members: [.init(id: clientID, name: "")])
+                    let attendedReview = currentDay?.attendance?.shared[visitID]
+                    let attendedDecision = attendedReview?.needsReview == true ? nil : attendedReview?.decision
+                    let present = attendedDecision?.presentDropIns(in: listingRoster)
+                    if let present, !present.isEmpty {
+                        PhoneAttendeeRosterSummary(state: roster, group: listingRoster, names: clientNames,
+                                                   attended: attendedDecision)
+                    } else if let group, attendedDecision == nil,
+                              roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
+                        PhoneAttendeeRosterSummary(state: roster, group: group, names: clientNames)
+                    } else if let group, attendedDecision != nil, roster.status != .current {
+                        PhoneAttendeeRosterSummary(state: roster, group: group, names: clientNames, attended: attendedDecision)
+                    } else if attendedDecision == nil, let label = roster.status.label {
                         Text(label).font(.subheadline).foregroundStyle(.secondary)
                     }
                 } else if showsScopedRecurringGuests, scopedRecurringGuestVisits.contains(visitID) {

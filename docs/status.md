@@ -4,6 +4,18 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- A saved Day visit keeps the names of people who were marked present and are
+  not already in the visit name. Mac shows **Drop-in:** and the same **+N**
+  count. iPhone shows **Other attendees:**. A planned person who was marked
+  absent stays off that line. An unnamed guest stays **Guest**. A drop-in
+  who still needs to pay for their own session keeps **$!**. The attendance
+  circle and its count are unchanged. The shared check covers a saved extra
+  person, a planned person who did not come, and a covered or complimentary
+  drop-in.
+- The Mac group card keeps the owner and the group’s saved session length on
+  one row: semibold **Owner:**, the name, **Transfer** or **Choose Owner**,
+  then **Default session length:** and the minutes. A disbanded group uses
+  the same row. A new appointment still uses that saved length.
 - **Show Later Repeats** appears on Mac and iPhone **Scheduled** and **All
   Sessions** only when the next 90 days would add a repeating time that is
   not already listed. A client with no continuing schedule, such as one

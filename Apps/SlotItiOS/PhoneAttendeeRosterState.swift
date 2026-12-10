@@ -48,13 +48,19 @@ struct PhoneAttendeeRosterSummary: View {
     let state: PhoneAttendeeRosterState
     let group: GroupRoster
     var names: [UUID: String] = [:]
+    var attended: GroupAttendanceDecision? = nil
 
     var body: some View {
-        let away = group.members.filter { state.away.contains(.client($0.id)) }.map(\.name)
-        let additions = state.dropIns.filter { !state.away.contains($0.attendeeID) }.map { dropIn -> String in
-            switch dropIn.person {
-            case .client(let id): names[id] ?? "Drop-in"
-            case .guest: "Guest"
+        let present = attended?.presentDropIns(in: group)
+        let away = present == nil ? group.members.filter { state.away.contains(.client($0.id)) }.map(\.name) : []
+        let additions: [String] = if let present {
+            Self.attendedNames(in: present, names: names)
+        } else {
+            state.dropIns.filter { !state.away.contains($0.attendeeID) }.map { dropIn in
+                switch dropIn.person {
+                case .client(let id): names[id] ?? "Drop-in"
+                case .guest: "Guest"
+                }
             }
         }
         VStack(alignment: .leading, spacing: 4) {
@@ -71,6 +77,14 @@ struct PhoneAttendeeRosterSummary: View {
         }
         .font(.subheadline)
         .accessibilityElement(children: .combine)
+    }
+
+    private static func attendedNames(in present: PresentDropIns, names: [UUID: String]) -> [String] {
+        let named = present.people.map { person -> (name: String, label: String) in
+            let name = names[person.clientID] ?? "Client"
+            return (name, person.needsOwnPayment ? "\(name) $!" : name)
+        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.map(\.label)
+        return named + Array(repeating: "Guest", count: present.guests)
     }
 }
 

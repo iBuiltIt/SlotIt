@@ -962,14 +962,17 @@ struct VisitAttendance: Sendable {
 
     let status: Status
     let attendedCount: Int
+    /// The saved roster when this visit has a settled group or drop-in attendance record.
+    let decision: GroupAttendanceDecision?
 
     var hasPaymentIssue: Bool {
         status == .needsPayment || status == .attendeeNeedsPayment || status == .overage
     }
 
-    private init(_ status: Status, attendedCount: Int = 0) {
+    private init(_ status: Status, attendedCount: Int = 0, decision: GroupAttendanceDecision? = nil) {
         self.status = status
         self.attendedCount = attendedCount
+        self.decision = decision
     }
 
     init?(review: AttendanceReview) {
@@ -991,7 +994,7 @@ struct VisitAttendance: Sendable {
 
     init?(groupReview: GroupAttendanceReview) {
         if groupReview.requiresPaymentChoice {
-            self.init(.paymentConflict)
+            self.init(.paymentConflict, decision: groupReview.decision)
         } else if groupReview.needsReview {
             self.init(.needsReview)
         } else if let decision = groupReview.decision {
@@ -1000,7 +1003,7 @@ struct VisitAttendance: Sendable {
                 else if decision.needsPayment { .needsPayment }
                 else if !decision.attendeesNeedingPayment.isEmpty { .attendeeNeedsPayment }
                 else { .attended }
-            self.init(status, attendedCount: decision.headcount)
+            self.init(status, attendedCount: decision.headcount, decision: decision)
         } else {
             return nil
         }

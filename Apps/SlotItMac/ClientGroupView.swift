@@ -104,15 +104,34 @@ struct GroupOwnerRow: View {
     @State private var showsTransfer = false
 
     var body: some View {
-        HStack {
-            LabeledContent("Owner", value: group.owner?.name ?? "Choose an owner")
-            if canTransfer, group.members.contains(where: { $0.id != group.ownerID && !practice.isArchived($0) }) {
-                Button(group.ownerID == nil ? "Choose Owner" : "Transfer") { showsTransfer = true }
+        HStack(spacing: 8) {
+            HStack(spacing: 4) {
+                Text("Owner:").fontWeight(.semibold)
+                Text(ownerName).lineLimit(1)
+            }
+            .layoutPriority(-1)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Owner, \(ownerName)")
+            if canChangeOwner {
+                Button(ownerActionTitle) { showsTransfer = true }
                     .accessibilityLabel(group.ownerID == nil ? "Choose Owner" : "Transfer Group Ownership")
             }
+            Text("·")
+                .accessibilityHidden(true)
+            Text("Default session length: \(group.defaults.duration) minutes")
+                .layoutPriority(1)
+                .accessibilityLabel("Default session length, \(group.defaults.duration) minutes")
         }
         .sheet(isPresented: $showsTransfer) { GroupOwnerTransfer(practice: practice, group: group) }
     }
+
+    private var ownerName: String { group.owner?.name ?? "Choose an owner" }
+
+    private var canChangeOwner: Bool {
+        canTransfer && group.members.contains { $0.id != group.ownerID && !practice.isArchived($0) }
+    }
+
+    private var ownerActionTitle: String { group.ownerID == nil ? "Choose Owner" : "Transfer" }
 }
 
 private struct GroupOwnerTransfer: View {
