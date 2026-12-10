@@ -2,7 +2,7 @@
 set -e
 
 usage() {
-  printf '%s\n' 'Usage: ./run-test.sh [--clean] [--test-workspace UUID]' \
+  printf '%s\n' 'Usage: ./mac-test.sh [--clean] [--test-workspace UUID]' \
     '  --clean  Delete the local test copy and open the first-launch choices.' \
     '  --test-workspace UUID  Open a disposable workspace in a separate iCloud zone.'
 }

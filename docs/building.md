@@ -71,7 +71,7 @@ edition from `manual/ios/`. For manual-only work, follow the
 
 ## Try the shared test workspace
 
-Use the same Apple Account on both devices and fake clients. `./run-test.sh`
+Use the same Apple Account on both devices and fake clients. `./mac-test.sh`
 builds, verifies and opens the Mac app at the established verification
 path. `./iphone-test.sh` builds, installs and opens **SlotIt Test** on the
 approved iPhone. Connect and unlock the phone before running the script.
@@ -94,7 +94,7 @@ iCloud zone.
 
 ```sh
 workspace_id=$(uuidgen)
-./run-test.sh --test-workspace "$workspace_id"
+./mac-test.sh --test-workspace "$workspace_id"
 ./iphone-test.sh --test-workspace "$workspace_id"
 ```
 
@@ -131,9 +131,9 @@ xcrun devicectl device process launch --device "$(cat private/iphone-test-device
   unsent work, also check the discard choice and **Review Sync Issues >
   Preserved Work…** on iPhone. Use **Start Over…** only in the disposable
   workspace when checking erase and recovery.
-- To simulate a fresh Mac, use `./run-test.sh --clean --test-workspace UUID`
+- To simulate a fresh Mac, use `./mac-test.sh --clean --test-workspace UUID`
   with the same UUID. After verifying the new build, this removes the
-  selected local copy and unsent edits. Running `./run-test.sh` without
+  selected local copy and unsent edits. Running `./mac-test.sh` without
   arguments returns to the usual test workspace.
 
 ## TestFlight updates
