@@ -14,13 +14,15 @@ To enter a date with the keyboard, select the month, day, or year in the date fi
 
 The arrows move one day, week, month, or year at a time, depending on the view. You can also press **⌥←** or **⌥→**. In Day, the same commands are under **Navigate → Previous Day** and **Navigate → Next Day**.
 
-In **Week** or **Month**, type a name in **Filter by client**. Searching for a group member also finds their group visits. The search carries across when you switch between Week and Month. Blackouts stay visible so you can still see when the practice is closed. Clear the name to see everyone again.
+Choose **Filter by client**, the circle with three lines, in **Day**, **Week**, **Month**, or **Year**. Search by name or nickname among active clients. Click the names you want. They turn blue. Click the filter button again to close the list and apply your choice.
+
+The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Click **Clear client filter** to the right of the filled filter button to see every client again.
 
 Scroll to see the rest of a busy week. Timed blackouts appear among the visits with their start and end times. In **Day**, **Week**, and **Month**, one-time visits are blue. Repeating visits are purple and have a repeat symbol, even if you’ve moved one to a different time.
 
 In **Day** and **Week**, a red dot and dotted line mark the current time. **Today** in Day brings that line into view. **Week**, **Month**, and **Year** circle today’s date in red.
 
-![Week filtered to Sam Reed, with a 9–10 a.m. blackout, a purple repeating visit, a blue one-time visit, and red marks for today and the current time.](images/calendar-week.png "Blackouts stay visible even when you filter by client.")
+![Week shows Sam Reed’s purple repeat, blue booking, and the Workshop blackout. The clear button sits to the right of the filled filter button.](images/calendar-week.png "Blackouts stay visible when you filter by client.")
 
 In **Month**, each date shows as many visits as fit. When there are more, the clock shows the total for that date and filter. When today’s visits overflow, the rows show visits in progress and still to come. Other dates show their earliest visits first. Enlarge the window to see more rows.
 
@@ -48,9 +50,11 @@ Enter the time your client expects at the practice. If your practice is in New Y
 
 You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). Check that the time works for each participant. For a visit that runs past midnight, check both days. A visit ending exactly at midnight only needs room on the day it starts.
 
-A standing visit appears on each date it’s due. Looking at the calendar leaves it on the standing schedule. To book one of those dates in advance, open the client’s **History**, choose **Scheduled**, then **Actions → Book This Visit**. To promise a particular time, right-click the Day card and choose **Lock Time**. This also books that date if needed.
+A standing visit appears on each date it’s due. Looking at the calendar leaves it on the standing schedule. To book one of those dates in advance, open the client’s **History**, choose **Scheduled**, then **… → Book This Visit**. To promise a particular time, right-click the Day card and choose **Lock Time**. This also books that date if needed.
 
 Right-click a Day visit and choose **Open Client** to open the solo client or the group owner. Choose **Back** or press **⌘[** to return to that visit.
+
+Use the circle at the far right of the card to [record expected attendance](attendance.md#mark-sam-as-attended). Right-click a visit for **Attendees**, schedule changes, and any review the visit needs. Look for **$!** beside the visit name when a payment is due.
 
 ## Move an appointment
 
@@ -62,7 +66,7 @@ If the time you want is out of view, hold the card near the top or bottom of the
 
 To change the date, duration, or exact start time, double-click the card. You can also select it and press Return, or right-click it and choose **Edit Appointment…**. For a repeating appointment, leave **Apply Changes To** on **This Visit** to change one date. Enter the new date, time, or duration and choose **Save Changes**.
 
-If the card says **Time locked**, right-click it and choose **Unlock Time** before moving it. If a blackout paused the visit, you can move it through **Edit Appointment…** while it is still locked. Moving it clears the old time lock.
+If there’s a padlock beside the visit name, right-click it and choose **Unlock Time** before moving it. If a blackout paused the visit, you can move it through **Edit Appointment…** while it is still locked. Moving it clears the old time lock.
 
 If SlotIt shows another standing visit on the new date, review both times. Choose **Move and Keep Both Visits** to keep both appointments, or **Cancel** to leave the booking where it was.
 
@@ -86,7 +90,11 @@ To keep an upcoming visit and end its series after that date, open **Edit Appoin
 
 Select the card in Day and press Delete, or right-click it and choose **Delete…**. Check the name, date, and time. Choose **Delete This Visit** to remove only that date. Later repeats keep their usual time.
 
-To bring one back, open the client’s **History** and choose **Skipped and Cancelled**. Open **Actions** beside the date. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available.
+In **Week**, right-click an eligible future visit and choose **Remove This Visit…**. Confirm **Remove This Visit**. To put it back from Week, press **⌘Z**.
+
+![The right-click menu on a future visit in Mac Week offers Remove This Visit.](images/mac-remove-week-visit.png "Check the name and time in the confirmation before removing the visit.")
+
+To bring one back from History, open the client’s **History** and choose **Skipped and Cancelled**. Open **…** beside the date. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available.
 
 If the client is giving up their usual time, start on the first visit they’ll miss. Choose **Delete…**, then **End Series From This Date…**. Check which booked visits will be cancelled, including any locked visits, and which will be kept because attendance is recorded. Earlier dates stay in place. Choose **End Series**.
 
@@ -106,7 +114,7 @@ An overlapping visit shows **Paused by blackout**, even if you already confirmed
 
 ![Mac Day shows Morgan and Taylor marked Paused by blackout in the Workshop time block.](images/mac-paused-blackout.png "The blackout shades the blocked time and keeps both visits in place.")
 
-![Mac Day shows Morgan back at 9 a.m. with Time locked and Taylor back at 9:30 a.m.](images/mac-blackout-lock-resumed.png "Removing the blackout returns both visits to their times.")
+![Mac Day shows Morgan back at 9 a.m. with a padlock beside the name, and Taylor’s repeat back at 9:30 a.m.](images/mac-blackout-lock-resumed.png "Removing the blackout returns both visits to their times.")
 
 To skip a single break, open the blackout on that date, choose **Actions → Skip This Blackout…**, then confirm. Later dates keep their usual times. Use **Edit This and Future Repeats…** to change the pattern from that date or **End This and Future Repeats…** to stop it. You can also edit or remove a one-time blackout. Any visits you already moved or cancelled keep those changes.
 

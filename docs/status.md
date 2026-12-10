@@ -26,28 +26,21 @@ Updated 2026-12-10.
   spot, and Calendar, Clients, and Overview with repeated clicks on the same
   **Forward** spot. **Block Time** opened and **Cancel** closed it. That
   window had no clients.
-- **Attendees** stays available after attendance is saved, on the Mac and
-  the iPhone, in Day and in History. The booked person is a toggle. Turning
-  **Attendance recorded** off and saving clears the outcome and returns the
-  session. Other Attendees stays hidden until attendance is recorded. Saving
-  a different roster changes only that date and applies the session that
-  fits. The store test replaced Stefan with Jack, returned the session, and
-  left the visit needing payment, then cleared it. `./run-test.sh` and
-  `./iphone-test.sh` built and opened the apps. Clicking a visit opens its
-  card, and **Attendees** is on that card once the visit can be recorded or
-  already has attendance. A screen walkthrough is still open.
-- The session list on Mac and iPhone keeps the **…** menu and uses one
-  order: **Attendance**, **Review Payment**, conflict reviews, schedule
-  actions, **Add Note** or **Edit Note**, then **Sleep Until** or **Wake
-  Now**. Items appear only when they apply. **Charge Details** and **Show
-  in Calendar** are no longer in the menu. **Attendance** opens a dialog
-  titled **Attendance**. A **$** on a charged row, and on a scheduled row
-  with an expected charge, opens the charge breakdown. It is separate from
-  the **$!** payment-due mark. On Mac, hovering **Yes** under **Charged**
-  still shows that breakdown, and double-clicking a row opens the day. On
-  iPhone, tapping the row still opens the day. `./run-test.sh` and
-  `./iphone-test.sh` built and opened the apps. A screen walkthrough of
-  the menu and the **$** is still open.
+- **Attendees** stays available after attendance is saved on both platforms.
+  On Mac, the current Day circle records the expected roster from a closed
+  card. Right-click a booked visit for the **Attendees** sheet. On iPhone,
+  open the Day card for inline attendance, payer choice, and matching session
+  counts. Tap the saved mark to reopen that panel. Both History menus open
+  **Attendees**. Turning **Attendance recorded** off and saving clears the
+  outcome and returns the session. Saving a different roster applies only
+  to that date. The store test covered a changed roster, returned credit,
+  payment due, and clearing attendance.
+- History uses **…** for **Attendees**, **Review Payment**, conflict reviews,
+  schedule actions, notes, and reminders when available. Click or tap **$**
+  for a recorded charge or scheduled forecast. **$!** marks payment due.
+  Mac still has the **Yes** hover and opens Day on double-click. iPhone
+  opens Day on tap. The manual pass captured Mac All Sessions with charged
+  and unpaid rows and iPhone Needs Attention after returning from Day.
 - Calendar and Overview share one client filter on Mac and iPhone. The
   filter button lists active clients. Selected names turn blue, and search
   narrows that list by name or nickname. Closing the list limits Day, Week,
@@ -57,9 +50,9 @@ Updated 2026-12-10.
   and counts once. Blackouts stay visible. Year has no visit names, so the
   grid is unchanged. On iPhone the clear button sits to the left of the
   filter so the filter stays put. On Mac the clear button stays to the
-  right. Three shared tests passed. The Mac verification build succeeded,
-  and SlotIt Test was installed on the iPhone 13. A screen walkthrough is
-  still open.
+  right. Three shared tests passed. The manual pass captured a filtered
+  Mac Week and iPhone Overview using fake data. The broader screen
+  walkthrough is still open.
 - Mac Week has **Remove This Visit…** in the visit’s right-click menu.
   iPhone Week and Month have a minus button on eligible future visits.
   The Mac verification build showed the menu item and confirmed and
@@ -80,66 +73,22 @@ Updated 2026-12-10.
   applicable. Simulator verified the note on the first repeat, both header
   buttons with the keyboard open and after scrolling, and saved and reopened
   the guest, named client, and payer choice.
-- Day shows matching session counts beside the payer controls. On Mac and
-  signed SlotIt Test on iPhone 13, Avery showed `7×1` with Avery checked
-  and `0×2` after checking Robin in the same group. On iPhone, **View**
-  now opens the chosen client after viewing another profile. The signed
-  walkthrough opened Robin, returned to Day, opened Sam from Sam’s visit,
-  and went back to that visit. The shared payer correction and iPhone
-  Day group UI checks passed with the headcount and profile changes.
-  iPhone also shows the scheduled balance on the card and keeps the History
-  scroll without highlighting the row. The History UI check passed in
-  Simulator, and Sam’s 3 p.m. Needs Attention entry scrolled back to the
-  open Day visit without highlighting in the signed build. The card count
-  wraps for some longer time ranges on iPhone 13.
-- Day on both platforms has one **Attendees** action and uses its checkboxes
-  and the circle for corrections. Visit details open when attendance is
-  unavailable. The `$!` and `$` payer toggle and the attendance checkbox
-  align with the attendee’s name. Both states were checked on Mac and in
-  SlotIt Test on iPhone 13. The iPhone group UI test also checked alignment
-  and that the payer choice survived saving and reopening.
-  The Mac walkthrough checked no-show recovery, notes on a paused visit,
-  and scrolling when the panel opens or grows. Six shared tests covered
-  recovery after clearing drop-in attendance and review for competing
-  outcomes. In signed SlotIt Test on iPhone 13, a visit near the bottom
-  scrolled into view, a group panel stayed visible when a drop-in was added,
-  and the circle saved the partial roster and payer. **Attendees** on a
-  future visit opened its roster without recording attendance.
+- Previously signed Day checks covered headcount and payer choice, the iPhone
+  **View** link returning to the selected visit, and returning to the same
+  scroll position in iPhone History. On iPhone 13 some longer time ranges
+  still wrap when the balance is shown. Shared checks covered recovery after
+  clearing drop-in attendance and review for competing outcomes.
+- Both Help editions were regenerated with current Day and History steps,
+  repeat removal and restore, client filters, and session charges. The
+  revised illustrations were captured in disposable fake-data workspaces.
 
 ## Approved work
 
-- The owner approved Day attendance on Mac and iPhone. The circle records
-  the expected attendees directly for a straightforward visit. Open the
-  visit to change who came or who pays, then use the same circle to save.
-  The saved check reopens attendance for correction. On Mac with fake data,
-  one click recorded a solo visit, the panel corrected it to a no-show, and
-  the next card stayed aligned with its original time. A named drop-in’s
-  self-pay choice survived reopening the visit and relaunching the app.
-  Six focused shared tests passed for payer choices, cutoffs, stale
-  previews, and duplicate charges. Four iPhone simulator checks covered
-  one-tap solo attendance, no-show correction, a partial group and saved
-  drop-in payer, attendance cutoffs, and drag with an occupied drop.
-  The signed SlotIt Test build opened the compact sample calendar on the
-  iPhone 13. Device Hub showed the attendance circle beside the visit
-  menu. Tapping the group card opened the inline roster, and tapping a
-  name enabled the save circle. The walkthrough left attendance untouched.
-- The owner approved the compact Day and Client History pass on Mac and
-  iPhone. History keeps the timing and shows repeat and lock icons by the
-  date. **Charge Details** in the ellipsis menu holds forecasts and actual
-  charge breakdowns. iPhone History shows actual session use inline and
-  opens the full note from its icon. Day shows the payment-due icon beside
-  the visit name, and iPhone Day shows open times on one line. The Mac
-  verification build and signed iPhone 13 build opened the charge breakdown,
-  full note, and early-attendance **Review Payment…** with fake data. The
-  noon opening saved at its displayed time on both devices. At the same
-  window or text size, Mac Scheduled fit 21 full rows instead of 19, iPhone
-  Scheduled fit six instead of three, and iPhone Day fit seven visits and
-  two openings instead of six visits and one opening. Mac Day fit five visits
-  at the same timeline scale. Five focused shared tests and four iPhone UI
-  tests passed, including the forecast sheet, return from Calendar, and
-  early group payment. Day rows and the History forecast were readable at
-  the largest simulator text size. Owner feedback on the compact layout is
-  pending.
+- The owner approved Day attendance and the compact Day and Client History
+  layouts on Mac and iPhone. Prior verification covered early attendance,
+  no-show correction, partial groups, drop-in payer choices, the charge
+  forecast, and returning from Calendar. Owner feedback on the compact
+  layout is pending.
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.

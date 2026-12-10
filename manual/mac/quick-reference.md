@@ -32,7 +32,7 @@ When typing in a field, **⌘A** selects its text, **⌘X** cuts, **⌘C** copie
 
 **Return** on a selected, editable Day card opens its date and time. You can also double-click it. To move it on the same day, drag the card in 15-minute steps. **Escape** cancels a drag before you release the card.
 
-**Delete** or **Forward Delete** on a selected Day card opens the removal choices for that visit. In the Day deletion confirmation, **Return** or **Escape** keeps the visit.
+**Delete** or **Forward Delete** on a selected Day card opens its removal choices. In Week, right-click a future card for **Remove This Visit…** when available. In the Day deletion confirmation, **Return** or **Escape** keeps the visit.
 
 In **Block Time**, **Return** opens **Review Blackout**. Once you’ve checked the affected visits, Return chooses **Save Blackout**. **Escape** from the review takes you back to the form.
 
@@ -70,9 +70,9 @@ In **Sleep Until…**, choose a wake date. **Return** sets the reminder. **Escap
 
 ## Attendance and payment
 
-In **Record Attendance…**, check who came and read which session each person will use. **Return** chooses **Save Attendance**. **Escape** cancels the changes.
+In Day, click the circle on the visit to record its expected attendees. To change who came, right-click the booked visit and choose **Attendees**. In History, open **… → Attendees**. [Record or correct attendance](attendance.md)
 
-In **Planned Attendees…**, **Return** saves the attendee list when **Save Planned Attendees** is available. If you’re setting up a recurring guest, **Return** in their schedule chooses **Use Schedule**. Save the attendee list afterward.
+In a future visit’s **Attendees**, **Return** chooses **Save Attendees** when available. If you’re setting up a recurring guest, **Return** in their schedule chooses **Use Schedule**. Save the attendee list afterward.
 
 **Escape** closes **Review Payment**. In the **Change Payer**, upgrade, or no-charge form, check the name and amount before pressing **Return** to accept. **Escape** cancels that choice.
 
@@ -102,7 +102,7 @@ In Week, Month, or Year, click a client or group to see the visits behind its to
 
 A red dot beside **History** on a client’s card means there’s a visit to check. Choose **History**, then **Needs Attention** to find it. [Follow up on a visit](follow-up.md)
 
-**Needs Payment** means attendance is recorded and payment still needs settling. **Overage** means the session used didn’t cover everyone who came. In the payer’s Session Log choose **Actions → Review Payment…**. [Cover an extra person](follow-up.md#cover-an-extra-person)
+**Needs Payment** means attendance is recorded and payment still needs settling. **Overage** means the session used didn’t cover everyone who came. In the payer’s Session Log choose **… → Review Payment…**. [Cover an extra person](follow-up.md#cover-an-extra-person)
 
 ## Find something in Help
 

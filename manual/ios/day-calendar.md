@@ -6,11 +6,17 @@ Tap **Menu → Calendar** and choose **Day**, **Week**, **Month**, or **Year**. 
 
 Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day. Tap **Today** to return to the current date at your practice.
 
-![The iPhone Calendar shows the four period buttons above a blue one-time visit and a purple repeating visit.](images/ios-calendar-periods.png "The lock marks Morgan’s booked time. The repeat symbol marks Taylor’s standing appointment.")
+![The iPhone Month view shows the four period buttons and client filter above the selected date. Future visits have a minus button at the right.](images/ios-calendar-periods.png "In Month, tap a date to see the visits you can open or remove.")
+
+Tap **Filter by client**, the circle with three lines, in **Day**, **Week**, **Month**, or **Year**. Tap **More** first if the button is tucked away. Search by name or nickname among active clients. Tap the names you want. They turn blue. Tap the filter button again to close the list and apply your choice.
+
+The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Tap **Clear client filter** to the left of the filled filter button to see every client again. If the button is tucked away, look under **More**.
+
+![Day shows Sam’s previous-note clock and empty attendance circle, Robin’s saved check, an open time with a plus, and a padlock by Morgan’s name.](images/ios-day-calendar-sample.png "Use the circle to record attendance and the plus to book an open time.")
 
 When your iPhone uses a different time zone from your practice, look below the calendar date controls for **Times in …**.
 
-![The iPhone calendar shows Times in Eastern Time below the date controls at the largest text size.](images/ios-day-large-text.png "Check the calendar heading for the clock SlotIt is using.")
+![At enlarged text size, Day shows Times in Eastern Time, an empty attendance circle, a saved check, and a noon opening with a plus.](images/ios-day-large-text.png "Tap the open time or its plus to book.")
 
 ## Book and move an appointment
 
@@ -20,7 +26,7 @@ If this is someone’s first visit, [add their client card](add-client-book-visi
 
 ### Book an appointment
 
-In **Day**, tap **Available** at the time you want, or tap **Add**. If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s ellipsis button.
+In **Day**, tap an open time range or its **+** to start a booking there. You can also tap **Add** to choose the time yourself. If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s ellipsis button.
 
 In **New Visit**, open the client and group picker. **Search names** finds any part of a client’s name or nickname or a group’s name. Clear the search to see every choice. **None** clears the selection. Choose a client or group, check the date, start time and duration, then tap **Save**.
 
@@ -30,11 +36,19 @@ In **New Visit**, open the client and group picker. **Search names** finds any p
 
 Choose the time your client expects at the practice. If your practice is in New York and you’re visiting Vancouver, choose the time you agreed to in New York. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
 
-A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. If you’ve promised a booked time, tap its action button and choose **Lock Time**.
+A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. If you’ve promised a booked time, tap **…** on the visit and choose **Lock Time**. A padlock appears beside the visit name.
+
+Tap a Day card to open its details. Day scrolls to bring the panel into view. Use **Attendees** to plan a future roster, include a drop-in, or correct a saved visit. For a flagged visit, choose the review shown in its details. [Record or correct attendance](attendance.md#mark-sam-as-attended) with the circle at the far right. When you track payments, the balance can appear beside the time. **$!** beside the visit name means payment is due.
+
+Open the visit’s **…** menu and tap **Open Client** to open the booked client or group owner. Tap **Back** to return to the visit. Choose **Web Links**, when shown, to open a saved link. Use **Menu → Clients** from a card or History to go straight to the client list.
 
 ## Move an appointment
 
-Tap the visit’s action button in Day and choose **Edit Visit…**. For a repeating visit, leave **Apply Changes To** on **This Visit** to change one date. If the booked time is locked, choose **Unlock Time** before moving it. Set the date, start time and duration, then tap **Save**. If a review opens, check the proposed times before tapping **Save Move** or **Move and Keep Both Visits**.
+To move an unlocked visit without saved attendance on the same day, touch and hold its card in **Day** until it lifts. Drag it up or down on the temporary grid. Check the proposed start, which moves in 15-minute steps, and release at the time you want. This moves only that occurrence. To put it back, choose **Calendar actions → Undo Move Visit**. Tap **More** if needed.
+
+![Sam’s visit is lifted on the temporary time grid, with 11:45 a.m. to 12:45 p.m. shown as the proposed time.](images/ios-press-and-drag-visit.png "Check the proposed time above the grid before you release the visit.")
+
+For a precise start time, a different date, or to move a visit with VoiceOver, tap the card and choose **Edit Visit…** in its details. For a repeat, leave **Apply Changes To** on **This Visit** to change one date. If you see a padlock beside the name, choose **Unlock Time** from **…** before moving it. Set the date, start time and duration, then tap **Save**. If a review opens, check the proposed times before tapping **Save Move** or **Move and Keep Both Visits**.
 
 ![Edit Visit shows Taylor Example and the Date, Start time and Duration fields.](images/ios-move-visit.png "Check the date, start time and duration before tapping Save.")
 
@@ -56,7 +70,9 @@ To keep an upcoming visit and end its series after that date, open **Edit Visit�
 
 ## Skip one visit or end the series
 
-Open the repeat’s actions in Day and tap **Skip This Visit…** to remove one date or **End Repeats…** to stop from that date forward. Check the dates and confirm. To bring a skipped repeat back, open that date and choose **Calendar actions → Skipped Repeats…**. Check the time before restoring the visit.
+In **Week** or **Month**, tap the minus beside an eligible future visit. Check the name and time and tap **Remove This Visit**. To put it back from the same view, choose **Calendar actions → Undo Remove Visit**. Tap **More** if needed.
+
+In **Day**, open the repeat’s **…** menu. Tap **Skip This Visit…** to remove one date or **End Repeats…** to stop from that date forward. Check the dates and confirm. To bring a skipped repeat back in Calendar, open that date and choose **Calendar actions → Skipped Repeats…**. You can also [restore skipped visits and cancelled bookings in History](client-history.md#find-a-visit-in-the-session-log).
 
 ![On iPhone, Calendar actions shows Skipped Repeats and Undo Move Visit in the expanded menu.](images/ios-schedule-actions.png "Open Calendar actions from More when it isn’t shown on the toolbar.")
 
@@ -68,17 +84,15 @@ In Day, tap **Calendar actions → Add Blackout…**. Enter the hours or turn on
 
 An overlapping visit shows **Paused by blackout**, even if you already locked its time. From its actions, tap **Edit Visit…** to move it. If the client won’t come, choose **Cancel Without Charge…** on a booked visit or **Skip This Visit…** on an unbooked repeat.
 
-![iPhone Day shows the Workshop blackout and both paused visits. A lock icon is visible on Morgan’s booking.](images/ios-day-calendar-sample.png "A locked visit can still be paused by a blackout.")
-
 ![The iPhone Cancel Without Charge confirmation shows Avery Example’s visit, with Keep Visit and Cancel Visit at the top.](images/ios-blackout-cancel.png "Cancelling this way leaves the client’s session balance unchanged.")
 
 Touch and hold a blackout in Day, then tap **Edit Blackout…**. Shortening or removing it returns eligible visits to their previous times and restores their locks. Any visits you already moved or cancelled keep those changes.
 
-![iPhone Day shows Morgan’s time locked again and Taylor’s repeat at its usual time.](images/ios-blackout-lock-resumed.png "After you remove the blackout, check that the visits have returned to their original times.")
+![iPhone Day shows Morgan’s padlock beside the visit name, Taylor’s repeat, and open times with plus buttons.](images/ios-blackout-lock-resumed.png "After you remove the blackout, check that the visits have returned to their original times.")
 
 To skip just one break, open the blackout editor on that date and choose **Actions → Skip This Blackout**. To bring it back, open the date in Day and choose **Calendar actions → Skipped Blackouts**, then confirm **Restore Blackout**.
 
-![The iPhone restore confirmation appears above Morgan’s booked visit and offers Restore Blackout.](images/ios-skipped-blackout.png "Restoring this blackout pauses Morgan’s visit again.")
+![The iPhone Restore Blackout prompt appears above Morgan’s visit with its padlock still visible.](images/ios-skipped-blackout.png "Restoring this blackout pauses Morgan’s visit again.")
 
 ## Review a time held for a booking conflict
 

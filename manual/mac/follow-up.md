@@ -1,22 +1,22 @@
 # Follow up on a visit
 
-A red dot on **Clients** in Calendar means someone has a visit to check. Open **Clients** and turn on **Needs Attention** to find those clients. Open a client’s **History**. SlotIt selects **Needs Attention** when there’s something to check now. Open **Actions** beside the visit you want. Turn off the filter in **Clients** to return to the full list.
+A red dot on **Clients** in Calendar means someone has a visit to check. Open **Clients** and turn on **Needs Attention** to find those clients. Open a client’s **History**. SlotIt selects **Needs Attention** when there’s something to check now. Open **…** beside the visit you want. Turn off the filter in **Clients** to return to the full list.
 
 ## Find out what needs attention
 
 If a booked visit ended earlier today, it may just need [attendance](attendance.md#mark-sam-as-attended). A group visit can appear for several people. Recording who came from one person’s log updates the same visit for everyone.
 
-**Needs a new time** means the visit no longer fits. It might overlap another standing visit or the client’s availability may have changed. Choose **Show in Calendar** to see the day, then [move the visit](day-calendar.md#move-an-appointment).
+**Needs a new time** means the visit no longer fits. It might overlap another standing visit or the client’s availability may have changed. Double-click the History row to open Day, then [move the visit](day-calendar.md#move-an-appointment).
 
 For **Paused by blackout**, look in Calendar for the affected date. There you can [move, cancel or skip the visit](day-calendar.md#block-time-for-the-practice).
 
 When a visit needs payment, look on the card of the person whose balance should cover it. For a group, this can be the owner at the time of attendance, even if someone else now owns the group. A self-paying attendee may have a separate amount to settle.
 
-When two visits used the same session, choose **Needs Attention → Actions → Review Prepaid Session…**. Both visits stay attended after you save. The visit that lost the session needs payment. [Compare the two visits](purchases.md#choose-which-visit-keeps-a-prepaid-session).
+When two visits used the same session, choose **Needs Attention → … → Review Prepaid Session…**. Both visits stay attended after you save. The visit that lost the session needs payment. [Compare the two visits](purchases.md#choose-which-visit-keeps-a-prepaid-session).
 
 ## Apply a session to an unpaid visit
 
-If payment is due, **Review Payment…** is available as soon as you save attendance, even before the visit’s scheduled end. In **Day**, right-click the visit and choose **Review Payment…**. You can also choose **Actions → Review Payment…** in the payer’s **History → Needs Attention**. Check the payer’s name, visit length, number of people covered, and any session already used.
+If payment is due, open the payer’s **History → Needs Attention** and choose **… → Review Payment…** beside the visit. Check the payer’s name, visit length, number of people covered, and any session already used.
 
 Start with the name on the payment. If you see **Choose Payer…**, select the group member who’s paying and choose **Change Payer**. If there’s already a name and someone else is paying, use **Change Payer…** when offered.
 
@@ -46,8 +46,8 @@ If two devices saved different payments for the same drop-in, reopen the visit�
 
 ## Come back to a visit later
 
-If you’re waiting to hear from someone, choose **Actions → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date.
+If you’re waiting to hear from someone, choose **… → Sleep Until…** in **Needs Attention**. When there’s more than one issue, choose the one you want to put aside. Pick tomorrow or a later **Wake date** and choose **Sleep**. If it still needs attention, it returns on that date.
 
-To find it sooner, choose **All Sessions**. You’ll see the wake date beside the visit. Choose **Actions → Wake Now** to put it back in **Needs Attention**. A shared attendance reminder sleeps for everyone on the visit. A payment reminder sleeps for the payer. A different issue can still show a red dot.
+To find it sooner, choose **All Sessions**. You’ll see the wake date beside the visit. Choose **… → Wake Now** to put it back in **Needs Attention**. A shared attendance reminder sleeps for everyone on the visit. A payment reminder sleeps for the payer. A different issue can still show a red dot.
 
 If **Review Payment…** offers choices saved on different devices, [compare the receipts or upgrades](attendance.md#compare-competing-payments) before choosing which one applies to the visit.

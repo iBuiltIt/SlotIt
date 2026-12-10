@@ -4,57 +4,53 @@ Record who came from Day. If you track payments, SlotIt works out which prepaid 
 
 ## Mark Sam as attended
 
-Starting 15 minutes before the scheduled start, right-click Sam’s card in **Day** and choose **Record Attendance…**. Check the name, date, and time. Leave Sam checked and choose **Save Attendance**.
+Starting 15 minutes before the scheduled start, open **Calendar → Day**. Click the circle at the far right of Sam’s visit to record that Sam came. For a group, open **Attendees** first if anyone was away or someone extra came.
 
-If you track payments and Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s client card now shows four. Open **History** to find Wednesday’s visit. Hover over **Yes** under **Charged** to see which package paid for it.
+If Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s card now shows four. Open **History** and click **$** on the visit to see the charge.
 
-You can also record attendance from the client card. Choose **History → Needs Attention**, find the finished booking, and choose **Actions → Record Attendance…**. A first repeating appointment that you saved after it ended will be here too. Later dates on the standing schedule appear in this list for missing attendance only if they were booked.
+You can also record a finished booking from **History → Needs Attention**. Open **… → Attendees**, check who came, and choose **Save**.
 
 ## Record a missed visit
 
-At the scheduled start, you can save a **No-show**. Open **Record Attendance…**, uncheck Sam, and choose **Save Attendance**. The same start-time rule applies to a group with nobody marked present. Find the visit under **Skipped and Cancelled** in Sam’s Session Log.
+At the scheduled start, you can record a no-show. Right-click the booked visit in **Day** and choose **Attendees**. Clear all the attendance checkboxes and choose **Save**. Find the outcome in **History → Skipped and Cancelled**.
 
 ## Record a group or a drop-in
 
-Open **Record Attendance…** and check who actually came. Expected regulars start checked. Planned drop-ins and people marked away start unchecked. To include someone who joined at the last minute, choose **Add Drop-in…**, then choose their name or **Guest**.
+Right-click the booked visit in **Day** and choose **Attendees**. Check the people who actually came and clear anyone who was away. Under **Other Attendees**, choose a client by name or choose **Guest** for someone without a client card. Click **Save**.
 
-With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), check each person and guest who came, then choose **Save Attendance**. The visit uses zero prepaid sessions. Named drop-ins can find the visit in their own **History**. An unnamed guest counts toward the visit’s headcount.
+![In the Mac Attendees sheet, Avery and the drop-in Robin are checked, and Blair is unchecked. Attendance recorded remains on.](images/mac-attendees-correction.png "Check the people who came before you choose Save.")
 
-![The Mac Record Attendance editor for Demo Partners shows Avery and Blair checked, one guest, and Save Attendance.](images/mac-attendance-payments-off.png "Check who came, include any guests, then save attendance.")
+The number beside a saved check shows how many people attended, including guests. Named drop-ins can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), recording attendance uses no sessions.
 
 ### If you track payments
 
-Say a regular pair brings a guest. If the owner is covering all three, leave them together on the owner’s bill. If a guest with a client card is using their own session, select **Charge Self** beside their name. The owner then covers the pair. The owner can still pay when they’re away. On a solo visit, the booked client usually covers their guest.
+SlotIt looks for the smallest prepaid session that covers the visit length and the number of people billed together. When two purchases fit equally well, it starts with the older one. The group owner can pay even when they’re away. An attendee with **No Charge** on their profile can be marked present without using anyone’s credit.
 
-Mark a person with **No Charge** on their profile as present if they came. Their place won’t use anyone’s credit.
-
-Before you choose **Save Attendance**, check whose session SlotIt will use. For three people coming for an hour, it looks for a one-hour session for three. If the payer has only larger packages of that length, it uses the smallest that fits. When two purchases fit equally well, it uses the older one first.
-
-If nothing covers the visit, you can still save who came. The unpaid amount appears as **Needs Payment**. If you want to use a smaller session now, select **Use 1 session** from the package shown **and record overage**. You can settle the extra places later. [Follow up on the payment](follow-up.md#apply-a-session-to-an-unpaid-visit) when you’re ready.
+If no session fits, you can still save who came. **$!** beside the visit name means a payment is due. [Review the payment](follow-up.md#apply-a-session-to-an-unpaid-visit) from the payer’s History.
 
 ## Correct attendance
 
-Open the visit’s menu in Day or its **Actions** menu in the Session Log. For a simple solo visit, **Change to Attended** corrects a no-show. To change an attended solo visit to a no-show, choose **Clear attendance**, then record it again with the client unchecked. The menu tells you how many sessions the correction will use or return.
+Right-click the booked visit in **Day** and choose **Attendees**, or use **… → Attendees** on its History row. Update the checkboxes and choose **Save**. A different roster changes only this date. SlotIt returns any session that no longer applies and uses one that fits the revised visit.
 
-For a group or a visit recorded with drop-ins, choose **Edit Attendance…**. Check the people who came and uncheck anyone recorded by mistake. Read which session will be kept, returned, or used, then choose **Save Attendance**. To start over, select **Clear recorded attendance** and save. You can find a finished booking with cleared attendance in **Needs Attention**.
+To clear the outcome, turn off **Attendance recorded** and choose **Save**. The time stays booked and any session used for that outcome goes back to the balance it came from. Look in **Needs Attention** to record a finished visit again.
 
 ## Keep a note for next time
 
-Right-click the visit in Day and choose **Add Note…**. You can also use **Actions → Add Note…** in the Session Log. Write a reminder for your next meeting and choose **Save** or press **⌘S**. If the date is still an unbooked repeat, choose **Book Visit & Save Note** to save that date and its note together.
+Right-click the visit in Day and choose **Add Note…**. You can also use **… → Add Note…** in the Session Log. Write a reminder for your next meeting and choose **Save** or press **⌘S**. If the date is still an unbooked repeat, choose **Book Visit & Save Note** to save that date and its note together.
 
 ![The Session Note form for Sam’s Wednesday visit at noon, with a reminder to repeat today’s warm-up.](images/attendance-note.png "Check the name and visit date above your note, then choose Save.")
 
-Hover over the note icon on a Day card to read **This Session’s Note**, or click it to edit. The clock icon shows **Previous Session’s Note** and its date. Click the clock to keep that preview open. To read an older note, open the original visit in the Session Log and look for the note icon beside **Status**.
+As soon as you save a note, it’s available from the next eligible visit. Hover over the note icon on a Day card to read **This Session’s Note**, or click it to edit. The clock icon shows **Previous Session’s Note** and its date. Click the clock to keep that preview open. To read an older note, open the original visit in the Session Log and look for the note icon beside **Status**.
 
 A note moves with its visit, and members of a group share the same visit note. To remove it, choose **Edit Note…**, clear the text, and save.
 
 ## Compare saved notes or attendance
 
-When two devices saved different notes, open the visit’s actions in Day and choose **Compare Note Versions…**. Choose a version, including **Cleared note** if one device removed the note. To write a new version, scroll to **Write a Combined Note**, enter the text, and choose **Save**. Choose **Done** to leave the versions open for later.
+When two devices saved different notes, open **Review Sync Issues** and choose **Compare Note Versions** for the client and visit date. Choose a version, including **Cleared note** if one device removed the note. To write a new version, scroll to **Write a Combined Note**, enter the text, and choose **Save**. Choose **Done** to leave the versions open for later.
 
 ![The Mac note comparison shows an edited note, a cleared note and Write a Combined Note.](images/mac-note-comparison.png "Choose a saved version or write a note that includes what you need from both.")
 
-For two different results on a solo visit, choose **Review Attendance Conflict…** from Day. For a group, choose **Edit Attendance…** and compare the choices above the attendee list. Compare the outcome and which session or receipt, if any, it uses. If a **Linked receipt** is shown alongside a transferred session, check the transfer’s source and date. For a group visit, also compare who attended and who pays. Save the result you want to keep. The booked time stays the same.
+For two different results on a solo visit, choose **Review Attendance Conflict…** from Day. For a group, open the visit’s menu or **Review Sync Issues** and choose the review for that visit when offered. Compare the outcome and which session or receipt, if any, it uses. If a **Linked receipt** is shown alongside a transferred session, check the transfer’s source and date. For a group visit, also compare who attended and who pays. Save the result you want to keep. The booked time stays the same.
 
 ![The attendance review compares Attended with one prepaid session and No-show with no charge. Both show the same booked time.](images/mac-solo-attendance-conflict.png "Check the session effect of the outcome you select before saving.")
 

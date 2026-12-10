@@ -18,23 +18,21 @@ In Day, open [New Visit](day-calendar.md#book-an-appointment), choose the group,
 
 ## Mark someone away or add a guest
 
-Tap the action button beside the visit in Day, then tap **Planned Attendees…**. Turn off a regular who will be away. They stay in the group for next time.
+Tap the future visit’s card in **Day**, then tap **Attendees…**. Turn off the switch for a regular who’ll be away. They stay in the group for next time.
 
-Under **Other Attendees**, tap **Add for This Visit** and choose the person or **Guest**. If you track payments and a named guest will use their own session, choose **Charge Self**. Tap **Save**. These plans stay with the visit if you move it.
+Under **Other Attendees**, tap **Find a client or guest** to search or choose a name from the list. Tap **Guest** for someone without a client card. If a named drop-in will use their own sessions, tap **$!** on their row to switch it to **$**. Tap **Save** in the header. **Cancel** and **Save** stay visible as you scroll. The list stays with the visit if you move it.
 
-![At the largest iPhone text size, Planned Attendees shows both members of a dated pair. Cancel and Save stay above the form.](images/ios-planned-attendees-large-text.png "Scroll to review the attendees. Save becomes available once you make a change.")
+![The enlarged iPhone Attendees editor has Cancel and Save in its header, a payer symbol beside Robin, and search and Guest below.](images/ios-planned-attendees-large-text.png "Tap the payer symbol on the drop-in’s row to choose whose sessions they’ll use.")
 
 If the attendee list is out of date or can’t be read, tap **Retry Attendees** before using it.
 
 ## Include someone for several visits
 
-Open **Planned Attendees…** on the first repeat the person will join. Tap **Add Recurring Attendee** and choose a name or **Guest**. Choose a number of visits or an end date. Check the dates, tap **Use Schedule**, then tap **Save** in Planned Attendees.
+Open **Attendees…** on the first future repeat the person will join. Tap **Add Recurring Attendee** and choose a name or **Guest**. Choose a number of visits or an end date. Check the dates, tap **Use Schedule**, then tap **Save** in **Attendees**.
 
-A moved visit takes its guest along. Skipped and cancelled visits don’t count toward the number you chose. A booked repeat in Day can show **1 planned guest**.
+A moved visit takes its guest along. Skipped and cancelled visits don’t count toward the number you chose. Open the visit’s **Attendees** to check who’s expected.
 
-![A booked repeat for Taylor in iPhone Day shows 1 planned guest.](images/ios-recurring-guest-day.png "In Day, check that the guest appears on the expected date.")
-
-![Planned Attendees lists Guest under Other Attendees, with Recurring and 1 visit from here below the name.](images/ios-synced-recurring-guest.png "Reopen Planned Attendees to check which repeat has the saved guest.")
+![Taylor’s Attendees sheet shows a guest recurring for three visits under Other Attendees. Cancel and Save stay above the list, and search and Guest appear below the recurring choices.](images/ios-synced-recurring-guest.png "Open Attendees to see how many visits remain on the guest’s plan.")
 
 To change the remaining dates, open the visit where the change should start. Select the person’s schedule, change the dates, then save the schedule and attendee list. To end a plan, open **Recurring Attendees…**, choose **End Plan…** beside the person and confirm. Earlier attendance and charges stay in place.
 
@@ -42,13 +40,11 @@ To change the remaining dates, open the visit where the change should start. Sel
 
 [Compare competing attendance results](attendance.md#compare-saved-notes-or-attendance) when the group visit has a recorded choice on each device.
 
-Tap **Attendance…** in the visit’s actions, or **Record Attendance…** from a finished visit in **History → Needs Attention**. [Check who came](attendance.md#record-a-group-or-a-drop-in) before tapping **Save**. If you track payments, also review who pays.
-
-![The iPhone group attendance form lists two regular attendees, Add Drop-in, and Payment Review for Avery Example.](images/ios-group-attendance.png "Check who came and review how the visit will be paid before saving.")
+Tap the group’s Day card. [Check who came and who pays](attendance.md#record-a-group-or-a-drop-in), then tap the circle at the far right to save. Use **Attendees** on that card to include a drop-in.
 
 ## Change the members or the owner
 
-Open the group from a member’s card and tap **Edit Group**. Add or remove members and tap **Save**. Future unbooked visits use the new names. For a date already booked, use its **Planned Attendees…**. Clients keep their own prepaid sessions.
+Open the group from a member’s card and tap **Edit Group**. Add or remove members and tap **Save**. Future unbooked visits use the new names. For a date already booked, use its **Attendees…**. Clients keep their own prepaid sessions.
 
 To change who pays, tap **Transfer Ownership…** in the group’s details and pick an active member. Do this before removing or archiving the current owner. If you see **Choose Owner**, use that action. New group quotes use the new owner’s plan. An unpaid visit with a payer already recorded still belongs to that person.
 

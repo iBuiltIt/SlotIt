@@ -4,41 +4,39 @@ Record who came from Day. If you track payments, SlotIt works out which prepaid 
 
 ## Mark Sam as attended
 
-Starting 15 minutes before the scheduled start, tap the action button beside Sam’s visit in **Menu → Calendar → Day** and choose **Attendance…**. Choose **Attended** and tap **Save**. For a finished visit, you can also use **Record Attendance…** from the visit’s actions in **History → Needs Attention**.
+Starting 15 minutes before the scheduled start, open **Menu → Calendar → Day**. Tap the circle at the far right of Sam’s visit to record that Sam came. If everyone expected came and there’s nothing extra to check, the circle saves the visit right away. If someone was planned away or a drop-in was expected, check the roster that opens and use the circle to save.
 
-![In iPhone Day, a visit’s actions include Attendance and Add Note.](images/ios-visit-actions.png "Use the button beside the visit to open its actions.")
+If Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s card now shows four. Open **History** and tap **$** on the visit to see the charge.
 
-If you track payments and Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s client card now shows four. Open **History** to find the recorded visit and its charge.
+You can also record a finished booking from **History → Needs Attention**. Open **… → Attendees**, check who came, and tap **Save**.
+
+![Sam’s Day visit menu includes Edit Appointment, Open Client, and Web Links.](images/ios-visit-actions.png "Open the ellipsis on the visit for the actions available there.")
 
 ## Record a missed visit
 
-At the scheduled start, you can save a **No-show**. For a solo visit, select **No-show** in the attendance editor. For a group, saving with nobody marked present also records a no-show, starting at the scheduled time. If **Charge for the missed visit** is available, check how many sessions it uses before saving. Leave it off if you aren’t charging. Clearing a charged no-show returns the session.
-
-![Charge for the missed visit is on, Uses 1 session is shown and Save is available.](images/ios-no-show-charge.png "Check which visit will use a session before tapping Save.")
-
-![Clear attendance is selected and Returns 1 session appears above Recorded as no-show.](images/ios-clear-charged-no-show.png "Check the session return before tapping Save.")
+At the scheduled start, you can save a no-show. Open the Day card and clear each attendance checkbox. Tap the circle with the minus sign to save. In the History, choose **Skipped and Cancelled** to find the visit.
 
 ## Record a group or a drop-in
 
-Open **Attendance…** and turn on each person who came. Expected regulars start selected. Planned drop-ins and regulars marked away start unselected. Tap **Add Drop-in** for someone who joined at the last minute, then choose their name or **Guest**.
+Tap the body of a Day card to open the attendance panel. Day scrolls to bring the panel into view. Check the people who actually came and clear anyone who was away. Choose **Attendees** to include another client or **Guest**. Tap the circle at the far right to save.
 
-With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), check who came and tap **Save**. The visit uses zero prepaid sessions. Named drop-ins can find the visit in their own **History**. An unnamed guest counts toward the visit’s headcount.
+![Day shows Avery and the drop-in Robin checked and Blair unchecked. The payer count and symbol are beside Robin’s name.](images/ios-group-attendance.png "Check who came and who pays before tapping the save circle.")
 
-![The iPhone Attendance editor for Demo Partners shows Avery and Blair selected, one guest, and Save.](images/ios-attendance-payments-off.png "Include anyone who joined the group before tapping Save.")
+The number beside a saved check shows how many people attended, including guests. A named drop-in can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), saving records who came and uses no sessions.
 
 ### If you track payments
 
-If a guest uses a session of their own, turn on **Charge Self** beside their name. Otherwise the usual payer covers them. An attendee with **No Charge** on their profile can be marked present without using anyone’s credit.
+Beside a named drop-in, **$!** means the visit’s usual payer covers them. Tap the symbol to switch to **$** if the drop-in uses their own sessions. A regular group owner can cover the group even when they’re away. An attendee with **No Charge** on their profile can be marked present without using anyone’s credit.
 
-Under **Payment Review**, check whose session will be used. For three people together for an hour, SlotIt looks for a one-hour session for three. If the payer has only larger sessions of that length, it uses the smallest that fits. If nothing covers the visit, you can still save who came and [review payment](follow-up.md#apply-a-session-to-an-unpaid-visit) later.
+The count beside the payer shows the sessions that fit the visit length and the number of people they’re covering. **7×1** means seven sessions cover one person. **0×2** means none cover a pair. SlotIt uses the smallest package that fits, starting with the oldest purchase when two fit equally well.
+
+If no session fits, you can still save who came. **$!** beside the visit name means there’s a payment to settle. If SlotIt offers to use a smaller session and record overage, check which session it will use before choosing that option. [Review the payment](follow-up.md#apply-a-session-to-an-unpaid-visit) when you’re ready.
 
 ## Correct attendance
 
-Reopen **Attendance…** from the visit’s actions in Day, update the outcome and tap **Save**. For a group, review whose session changes before saving.
+Tap the saved check or no-show circle on a Day card to reopen the visit. Update the checkboxes, review the payer and counts, then use the circle to save. A different roster changes only this date. SlotIt returns a session that no longer applies and uses one that fits the revised visit.
 
-To clear a solo outcome from the editor, tap **Outcome → Clear attendance**. Check whether a session will return, then tap **Save**. If the visit’s actions offer **Clear Attendance…**, you can also clear it from there. The visit stays booked.
-
-![The iPhone Edit Attendance screen shows Clear attendance selected for an uncharged no-show. The session balance stays the same and Save is available.](images/ios-clear-no-show.png "Check the balance change before tapping Save.")
+To clear the outcome, open **Attendees** on the Day card or from **…** in History. Turn off **Attendance recorded** and tap **Save**. The time stays booked and any session used for that outcome goes back to the balance it came from. Look in **Needs Attention** to record a finished visit again.
 
 ## Keep a note for next time
 
@@ -46,7 +44,7 @@ From the visit’s actions in Day or History, tap **Add Note…** or **Edit Note
 
 ![The iPhone Visit Note editor shows Avery Example, the visit date and time, and an empty note field.](images/ios-visit-note.png "Check the visit before you start writing.")
 
-Tap **Previous Visit Note** in Day if it’s available, or open the earlier visit in History and tap **Read Note**. A note travels with its visit. To remove it, edit the note, clear the text and save.
+As soon as you save a note, it’s available from the next eligible visit. In Day, tap the clock icon on the card to open **Previous Visit Note**. For an older note, open the original visit in History and tap its note icon. A note travels with its visit. To remove it, edit the note, clear the text and save.
 
 If SlotIt reopens an unfinished note, check the visit and finish the draft when you’re ready.
 
@@ -54,13 +52,13 @@ If SlotIt reopens an unfinished note, check the visit and finish the draft when 
 
 ## Compare saved notes or attendance
 
-In Day, open the visit’s actions and tap **Compare Note Versions…**. Select a version, including **Cleared note** if one device removed it. To merge notes, scroll to **Write a Combined Note** and enter your text. Tap **Save**, or tap **Done** to leave the choice open.
+Open **Menu → Review Sync Issues** and tap **Compare Note Versions** for the client and visit date. Select a version, including **Cleared note** if one device removed it. To merge notes, scroll to **Write a Combined Note** and enter your text. Tap **Save**, or tap **Done** to leave the choice open.
 
 ![The iPhone Compare Note Versions screen shows the current note, a competing edit and a selected Cleared note choice. Save is available.](images/ios-note-comparison.png "Choose which version to keep, or scroll to Write a Combined Note.")
 
 ![At the largest iPhone text size, the combined note editor has a draft and shows Done and Save above it.](images/ios-combined-note-large-text.png "Scroll to the draft to review what you wrote before saving.")
 
-For a disputed solo outcome, tap **Review Attendance Conflict…**. For a group, open **Attendance…** and compare the **Recorded Choices**. Compare who came, who paid, and which session or receipt each choice uses. Check the source and date if the payment was transferred from someone else.
+For a disputed solo outcome, tap **Review Attendance Conflict…**. For a group, open the flagged visit and choose the review in its details to compare the **Recorded Choices**. Compare who came, who paid, and which session or receipt each choice uses. Check the source and date if the payment was transferred from someone else.
 
 ![The attendance review compares Attended with one prepaid session and No-show with no charge. Both show the same booked time.](images/ios-solo-attendance-conflict.png "Check the session effect of the outcome you select before saving.")
 

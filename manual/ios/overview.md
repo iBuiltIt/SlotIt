@@ -2,6 +2,8 @@
 
 Tap **Menu → Overview** and choose **Day**, **Week**, **Month**, or **Year**. Use the arrows by the date to move one period at a time, tap the date to jump to a date, or tap **Today** to return to the current period.
 
+Tap **Filter by client**, the circle with three lines, to choose whose visits count toward the hours and money shown. Selected names turn blue. Search narrows the list by name or nickname. Tap the filter again to apply your choice. A group visit counts once if any selected client is in it. The choice follows you back to Calendar. Tap **Clear client filter** beside the filled button to see the whole practice again.
+
 ## Read the hours
 
 ![At large text size, iPhone Overview keeps the full week above Hours worked, Earned, Hours to work, Expected total and Total hours.](images/ios-overview.png "The date range tells you which visits count toward the totals.")
@@ -14,7 +16,7 @@ Tap **Menu → Overview** and choose **Day**, **Week**, **Month**, or **Year**. 
 
 With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), use **Overview** to see your hours and the visits behind them. Tap a visit in **Day** to open it in Calendar.
 
-![iPhone Overview shows one hour worked for the week and lists Demo Partners.](images/ios-overview-payments-off.png "Use the hours and visit list to review your week when tracking is off.")
+![iPhone Overview shows hours for the week and lists Demo Partners when payment tracking is off.](images/ios-overview-payments-off.png "Use the hours and visit list to review your week when tracking is off.")
 
 ## Read the money
 
@@ -26,4 +28,4 @@ If you track payments, **Earned** shows the value of sessions you’ve charged f
 
 In **Day**, tap a visit to see it in Calendar. In **Week**, **Month**, or **Year**, tap a client or group subtotal to expand it, then tap the visit. **Back** in the lower-left corner returns to the same expanded subtotal. **Forward** reopens the visit.
 
-![The iPhone weekly Overview shows Avery Example’s expanded subtotal, the selected visit’s details, and both navigation arrows.](images/ios-overview-visit.png "After returning from Day, the same subtotal stays open.")
+![The weekly Overview shows an active client filter, the clear button to its left, and Demo Partners expanded above the December 10 visit.](images/ios-overview-visit.png "A group visit stays in the report when one of the selected clients is in the group.")

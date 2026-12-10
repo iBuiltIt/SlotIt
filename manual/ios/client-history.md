@@ -12,29 +12,33 @@ Turn on **Needs Attention** to see people with a visit to check now. The count i
 
 On the card, **Available Sessions** shows what the person has left. Tap **Purchase History** to review payments or transfers. Tap a group to see who’s in it, then use **Back** to return to the card.
 
-![An iPhone client profile shows Menu in the upper-left corner and Back and Forward in the lower-left corner.](images/ios-client-profile-navigation.png "Use Menu to switch views or Back to return to the client list.")
+![An iPhone client profile shows Menu in the upper-left corner and Back and Forward in the lower-left corner.](images/ios-client-profile-navigation.png "Use Menu to switch views or Back to return to the previous screen.")
 
 ## Find a visit in the Session Log
 
 Use **Search** below the History title. Enter a weekday, a full date or a name. Open **Show sessions** to change what you’re searching. SlotIt starts in **Needs Attention** when this client has an issue to check now.
 
-**History** shows attended visits and named drop-ins. **Scheduled** lists upcoming and in-progress visits. When a repeating time is further ahead, tap **Show Later Repeats**. **Skipped and Cancelled** includes skipped visits, cancellations and no-shows. Open the visit’s actions there. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available. **All Sessions** searches across the lists, including visits you put to sleep.
+**History** shows attended visits and named drop-ins. **Scheduled** lists upcoming and in-progress visits. In **Scheduled** and **All Sessions**, **Show Later Repeats** appears when another 90 days would add repeating visits. You can also search for a full date. **Skipped and Cancelled** includes skipped visits, cancellations and no-shows. Open **…** beside the visit. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available. **All Sessions** searches across the lists, including visits you put to sleep.
 
-Tap a visit or choose **Show in Calendar** from its actions to open the day. Tap **Back** to return to the same History filter, or **Forward** to reopen the visit. With iCloud connected, pull down in Clients or History to sync.
+Look beside the date for the repeat symbol or padlock. The padlock marks an upcoming locked booking. Tap the row to open **Day**. Tap **Back** to return to the same place in History, or **Forward** to reopen the visit. In Day, choose **Open Client** or **Web Links** from the visit’s **…** menu when available. **Back** returns from the client card to the visit. **Menu → Clients** takes you straight to the list from a card or History. With iCloud connected, pull down in Clients or History to sync.
 
-![iPhone History has Needs Attention selected, one unfinished visit, and Back and Forward below the list.](images/ios-clients-history.png "Back from Calendar returns to the same History filter.")
+![Avery’s iPhone History shows search, Needs Attention, Sessions left, a payment-due visit on December 3, and both navigation arrows.](images/ios-clients-history.png "Back from Calendar returns to the same History filter.")
 
 ## Check a charge or come back to an issue
 
 With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), **History** still shows attended visits, their durations, and guest counts. **Needs Attention** still lists missing attendance and scheduling issues. To see charges from before you turned tracking off, turn on **Billing history** when it appears in History. To see earlier receipts, transfers, and balances, tap **Purchase History** on the client’s card when available.
 
-Read the charge shown on the visit. **Charged · No** can mean someone else paid, the client came at no charge, or payment is due. Upcoming visits may show how many sessions they’re expected to use.
+The row shows a short charge, such as **1 session**, when this client used a prepaid session. Tap **$** for the breakdown of a recorded charge or an upcoming forecast. **$!** marks payment due.
+
+![In iPhone History, the December 4 row shows one session used, a note button, and a dollar button.](images/ios-client-history-charged.png "Tap the dollar button to see how the session was charged.")
 
 In **Needs Attention**, open the visit’s actions to [review a payment](follow-up.md#apply-a-session-to-an-unpaid-visit) or [set a reminder](follow-up.md#come-back-to-a-visit-later).
 
+Tap **…** for the actions that apply to the visit. **Attendees** and **Review Payment** come first when available, followed by conflict reviews, schedule changes, notes, and reminders. To [correct saved attendance](attendance.md#correct-attendance), choose **Attendees**. Turn off **Attendance recorded** and save to clear the outcome and return any session it used.
+
 ## Add or read a session note
 
-Tap the action button beside the visit and choose **Read Note**, **Add Note…** or **Edit Note…** when available. [Keep a note for next time](attendance.md#keep-a-note-for-next-time) shows how to change or clear it.
+Tap the note icon to read what you saved. Open **…** for **Add Note…** or **Edit Note…**. [Keep a note for next time](attendance.md#keep-a-note-for-next-time) shows how to change or clear it.
 
 Everyone in a group shares the visit note. Use **Notes** on a client’s profile for something you want to keep with that person.
 

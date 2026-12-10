@@ -22,17 +22,17 @@ When you open a client’s **History**, SlotIt selects **Needs Attention** if th
 
 **History** shows visits this person attended, newest first, including visits they joined as a named drop-in. Read across for the date, start time, and duration. A **+2** beside a group name means two extra people actually attended, including any unnamed guests.
 
-![History: Sam Reed above a 60-minute visit at 4 p.m. The row shows Needs Payment and No under Charged.](images/client-history.png "Read across to Charged to see whether Sam used a session.")
+![The Mac Session Log for Avery shows date, start and duration columns. A charged visit has Yes and a dollar button. Rows with payment due have a dollar sign and exclamation mark.](images/client-history.png "Click the dollar button on a charged row to see which session was used.")
 
-**Scheduled** shows upcoming visits and visits in progress, earliest first. It includes usual repeating times. When a usual repeating time is farther ahead, enter a full date or choose **Show Later Repeats**.
+**Scheduled** shows upcoming visits and visits in progress, earliest first. It includes usual repeating times. Enter a full date to find a later repeat. In **Scheduled** and **All Sessions**, choose **Show Later Repeats** when it appears to add another 90 days of repeating visits.
 
 **Needs Attention** shows visits waiting for something, such as attendance or payment. A booked visit that finished earlier today appears here until you record what happened. A usual time that passed without a booking or attendance leaves no past visit to look up.
 
-**Skipped and Cancelled** includes visits you skipped, cancelled, or marked as no-shows. Use **Actions** to restore a visit when that choice is available.
+**Skipped and Cancelled** includes visits you skipped, cancelled, or marked as no-shows. Open **…** and choose **Restore Visit** for a skipped repeat or **Restore Booking** for an individually cancelled booking when the time is available.
 
 **All Sessions** searches across the lists, including visits you put to sleep. Choose this when you know the date but can’t remember what happened.
 
-To see a visit alongside the rest of that day, choose **Actions → Show in Calendar**. SlotIt opens **Day**, selects the visit, and brings it into view when its card is available. To book another visit for this client, choose **New Appointment** at the top of the log.
+A repeat symbol beside the date marks a standing visit. A padlock marks an upcoming locked booking. Double-click a row to open the date in **Day** and bring the visit into view when its card is available. Use **Back** (**⌘[**) to return to your place in History. To book another visit for this client, choose **New Appointment** at the top of the log.
 
 To resize a column, drag the divider between its heading and the next one. Double-click the divider to fit the current results. Hover over clipped text in a cell to read it in full.
 
@@ -40,13 +40,15 @@ To resize a column, drag the divider between its heading and the next one. Doubl
 
 With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), **History** still shows attended visits, their durations, and guest counts. **Needs Attention** still lists missing attendance and scheduling issues. To see charges from before you turned tracking off, check **Billing history** when it appears in the Session Log. To see earlier receipts, transfers, and balances, choose **Purchase History** on the client’s card when available.
 
-In **History**, **Yes** under **Charged** means this client used a prepaid session. Hover over **Yes** to see which package paid and how much was used. **No** can mean someone else paid, the client came at no charge, or payment is still due. In **Scheduled**, **Expected Charge** tells you whether you expect this client to use a session.
+In **History**, **Yes** under **Charged** means this client used a prepaid session. Hover over **Yes** to see which package paid and how much was used. **No** can mean someone else paid or the client came at no charge. A **$!** marks payment due. Click **$** on a charged row or on a scheduled row with an expected charge to open the breakdown.
 
 If there’s a red dot beside **History**, choose **Needs Attention** to see which visits need you. From there you can [review a payment](follow-up.md#apply-a-session-to-an-unpaid-visit) or [set a reminder for later](follow-up.md#come-back-to-a-visit-later).
 
+Open **…** for the actions that apply to the visit. **Attendees** and **Review Payment…** come first when available, followed by conflict reviews, schedule changes, notes, and reminders. To [correct saved attendance](attendance.md#correct-attendance), choose **Attendees**. Turn off **Attendance recorded** and save to clear the outcome and return any session it used.
+
 ## Add or read a session note
 
-Look for the note icon beside **Status**. Hover to read the note or click to open it. To start one, choose **Actions → Add Note…** on that visit. See [Keep a note for next time](attendance.md#keep-a-note-for-next-time) to change or clear it.
+Look for the note icon beside **Status**. Hover to read the note or click to open it. To start one, choose **… → Add Note…** on that visit. See [Keep a note for next time](attendance.md#keep-a-note-for-next-time) to change or clear it.
 
 Everyone in a group shares the visit note. Use **Notes** on a client’s profile for something you want to keep with that person.
 

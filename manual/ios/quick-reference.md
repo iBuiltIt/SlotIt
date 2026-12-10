@@ -14,7 +14,7 @@ Tap **Menu → Settings → About SlotIt** to see the version and notices.
 
 Choose **Day**, **Week**, **Month**, or **Year** above the calendar. Tap a date in Year to open the month. In Month, tap a day and choose **Open Day**. **Today** returns to the current date.
 
-In Day, tap **Available** or **Add** to book a visit. Tap the action button beside a visit to move it, record attendance, or add a note. Touch and hold a blackout to edit it.
+In Day, tap an open time range or its **+** to book a visit. Touch and hold an unlocked visit without saved attendance to drag it to another time. Tap its card for **Edit Visit…** or **Attendees**. Use the far-right circle to record or correct attendance. Touch and hold a blackout to edit it.
 
 If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s ellipsis button. **Calendar actions** also lists the changes you can undo or redo. [Find a visit or change the schedule](day-calendar.md)
 
@@ -22,7 +22,7 @@ If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s
 
 Tap **Menu → Clients** and use **Search** below the title. Choose **Active** or **Archived** above the list. Tap a client to open their card, or tap **+** to add someone.
 
-Open **History** on the card to find a visit. **Show sessions** changes the filter. Tap the action button on a row for tasks such as **Show in Calendar** or **Add Note…**. Tap **Back** to return from Calendar to the same list.
+Open **History** on the card to find a visit. **Show sessions** changes the filter. Tap the row to open the visit in Day. Use its **…** menu for actions such as **Attendees** or **Add Note…**. Tap **Back** to return from Calendar to the same list.
 
 To book two people who come together, open the usual payer’s card and tap **Create Group…**. [Book a group or include a guest](groups.md)
 

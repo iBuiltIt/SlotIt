@@ -20,27 +20,25 @@ With tracking on, the booking form and Day card show how many of the owner’s s
 
 ## Mark someone away or add a guest
 
-In Day, right-click the visit and choose **Planned Attendees…**. You can also choose **Actions → Planned Attendees…** from a member’s Session Log.
+In **Day**, right-click the future visit and choose **Attendees…**. Clear the check beside a regular who’ll be away. They stay in the group for next time.
 
-If one of the regulars will be away, clear **Attending** beside their name. They stay in the group for next time. To include someone else for just this visit, choose the plus beside **Other attendees**. Search for the client and select their name so the visit can appear in their history. Choose **Guest** for someone who doesn’t need a client card. You can add another person while the search is open.
+Use the plus beside **Other attendees** to find a client by name or choose **Guest** for someone without a client card. If a named drop-in is using their own sessions, select **Charge Self**. Choose **Save Attendees**. The list stays with the visit if you move it.
 
-![Sam Reed is marked as attending and Guest appears under Other attendees.](images/planned-attendees.png "Choose Guest to include someone for this visit without creating a client card.")
+![The Mac Attendees editor shows Avery checked, Blair unchecked, and Guest under Other attendees above the search.](images/planned-attendees.png "A regular can miss one date and keep their place in the group.")
 
-If Day says **Planned attendees may be out of date**, it is showing the last list it could read. **Planned attendees are unavailable** means there’s no list to show. Choose **Retry Attendees** to check who’s expected.
-
-If you track payments and a named drop-in is using their own sessions, select **Charge Self**. Otherwise the usual payer covers them. Choose **Save Planned Attendees** when the list looks right. The list stays with the visit if you move it.
+If Day says **Planned attendees may be out of date** or **Planned attendees are unavailable**, choose **Retry Attendees** to check who’s expected.
 
 To check a name while you plan, right-click the person and choose **View**, or click the group name to see its members. Use **Back** (**⌘[**) to return to your draft.
 
 ## Include someone for several visits
 
-Open **Planned Attendees…** on the first repeat the person will join. Choose the repeat button beside **Other attendees** (**Add Recurring Attendee**), then select a client or **Guest**. Choose **Number of visits** or **End date**. Check the dates listed, choose **Use Schedule**, then **Save Planned Attendees**.
+Open **Attendees…** on the first future repeat the person will join. Choose the repeat button beside **Other attendees** (**Add Recurring Attendee**), then select a client or **Guest**. Choose **Number of visits** or **End date**. Check the dates listed, choose **Use Schedule**, then **Save Attendees**.
 
 A moved visit takes its drop-in along. Skipped and cancelled visits don’t count toward the number you chose. If the visit takes place and the drop-in misses it, it still counts as one of their planned dates.
 
 To change the remaining dates, open the visit where the change should start. Choose the calendar button beside the person, change their schedule, and save both the schedule and the attendee list. To remove someone from just one date, use the minus beside their name on that visit.
 
-To stop an entire plan, choose **Recurring Attendees…**, then **End Plan…** beside the person. Confirm, choose **Done**, and save the attendee list. From a repeat with attendance already recorded, **Actions → Planned Attendees…** in the Session Log opens the recurring plans directly. Ending a plan here takes effect when you confirm. It removes planned visits from today onward and keeps the earlier attendance and charges.
+To stop an entire plan, choose **Recurring Attendees…**, then **End Plan…** beside the person. Confirm, choose **Done**, and save the attendee list. Use a future repeat to change future plans while keeping earlier attendance and charges.
 
 If Day shows **Attendee plan needs review**, SlotIt has different saved lists for that visit. Open the visit’s actions and use the attendee plan review when offered. Compare who is expected, who is away, and who pays before saving a choice. Settle the attendee list before recording attendance.
 
@@ -48,11 +46,11 @@ If Day shows **Attendee plan needs review**, SlotIt has different saved lists fo
 
 [Compare competing attendance results](attendance.md#compare-saved-notes-or-attendance) when the group visit has a recorded choice on each device.
 
-In Day, right-click the group’s card and choose **Record Attendance…**. [Check who came](attendance.md#record-a-group-or-a-drop-in), including anyone who joined at the last minute. If you track payments, check whose session will be used.
+In Day, right-click the booked visit and choose **Attendees**. [Check who came](attendance.md#record-a-group-or-a-drop-in), including any drop-ins, then choose **Save**.
 
 ## Change the members or the owner
 
-On a member’s card, choose **Edit** beside the group. Add a new regular, or choose **Remove** beside someone who’s leaving. Choose **Save Group**. Future unbooked visits use the new list. Already-booked visits keep the names you booked. To change one of those dates, open its **Planned Attendees…**. Each person keeps their own prepaid sessions.
+On a member’s card, choose **Edit** beside the group. Add a new regular, or choose **Remove** beside someone who’s leaving. Choose **Save Group**. Future unbooked visits use the new list. Already-booked visits keep the names you booked. To change one of those dates, open its **Attendees…**. Each person keeps their own prepaid sessions.
 
 To change who pays, choose **Transfer** beside **Owner** on the member’s card, select an active member, and choose **Transfer Ownership**. Do this before removing or archiving the current owner. If a group shows **Choose Owner**, pick its usual payer there. New group quotes use the owner’s price plan. A transfer changes who covers visits whose payer hasn’t been recorded yet. An earlier unpaid visit still belongs to its recorded payer.
 

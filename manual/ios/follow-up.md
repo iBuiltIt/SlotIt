@@ -2,15 +2,13 @@
 
 Tap **Menu → Clients**. A red dot means someone has a visit to check. Turn on **Needs Attention**, open the client’s card, then tap **History**. SlotIt opens to **Needs Attention** when something needs checking now.
 
-Tap the action button beside the visit. If available, you can record attendance, add a note, or delete an unrecorded visit right there. To keep it when asked to confirm deletion, tap **Keep Visit**.
-
-![An iPhone Needs Attention row has its menu open with Record Attendance, Add Note and Delete Visit.](images/ios-needs-attention-actions.png "Open the actions beside the visit you want to follow up on.")
+Tap **…** beside the visit to see the available actions.
 
 ## Find out what needs attention
 
 If a booked visit ended earlier today, it may just need [attendance](attendance.md#mark-sam-as-attended). A group visit can appear for several people. Recording who came from one person’s log updates the same visit for everyone.
 
-**Needs a new time** means the visit no longer fits. It might overlap another standing visit or the client’s availability may have changed. Choose **Show in Calendar** to see the day, then [move the visit](day-calendar.md#move-an-appointment).
+**Needs a new time** means the visit no longer fits. It might overlap another standing visit or the client’s availability may have changed. Tap the History row to open Day, then [move the visit](day-calendar.md#move-an-appointment).
 
 For **Paused by blackout**, look in Calendar for the affected date. There you can [move, cancel or skip the visit](day-calendar.md#block-time-for-the-practice).
 
@@ -20,7 +18,9 @@ When two visits used the same session, open either visit’s actions in Day and 
 
 ## Apply a session to an unpaid visit
 
-If payment is due, you can review it as soon as you save attendance, even before the visit’s scheduled end. In **Day**, tap the action button beside the visit and choose **Review Payment…**. You can also tap the action button in the payer’s **History → Needs Attention** and choose **Review Payment**. Check the payer’s name, visit length, number of people covered, and any session already used.
+If payment is due, you can review it as soon as you save attendance, even before the visit’s scheduled end. In **Day**, tap **…** on the visit and choose **Review Payment…**. You can also open **… → Review Payment** beside the visit in the payer’s **History → Needs Attention**. Check the payer’s name, visit length, number of people covered, and any session already used.
+
+![The iPhone Day menu for Avery’s unpaid visit includes Review Payment.](images/ios-day-payment-actions.png "Use Review Payment on the visit after you save attendance.")
 
 Start with the name on the payment. If you see **Choose Payer…**, select the group member who’s paying and choose **Change Payer**. If there’s already a name and someone else is paying, use **Change Payer…** when offered.
 
