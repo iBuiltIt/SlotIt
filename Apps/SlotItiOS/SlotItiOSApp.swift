@@ -680,7 +680,8 @@ private struct PhonePracticeTabs: View {
     }
 
     private var calendar: some View {
-        PhoneCalendarView(practice: practice, dataRevision: dataRevision) { selection in
+        PhoneCalendarView(practice: practice, dataRevision: dataRevision, scheduleHistory: scheduleHistory,
+                          onLocalEdit: { dataRevision += 1 }) { selection in
             DayView(practice: practice, date: selection.date, selectedVisit: selection.visitID,
                     dataRevision: dataRevision, scheduleHistory: scheduleHistory,
                     onLocalEdit: { dataRevision += 1 }, onOpenClient: { id, visitID in

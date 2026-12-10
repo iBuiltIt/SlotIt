@@ -358,7 +358,8 @@ struct PhoneDevelopmentTrial: View {
 
     private func calendar(_ practice: PhonePractice) -> some View {
         let revision = sync.revision + localWorkspaceRevision
-        return PhoneCalendarView(practice: practice, dataRevision: revision) { day in
+        return PhoneCalendarView(practice: practice, dataRevision: revision, scheduleHistory: scheduleHistory,
+                                 writesEnabled: { canEditWorkspace }, onLocalEdit: localEdit) { day in
             DayView(practice: practice, date: day.date, selectedVisit: day.visitID,
                     dataRevision: revision, scheduleHistory: scheduleHistory, developmentSync: true,
                     includesScopedRecurringPlanRoots: sync.cachedBinding != nil,

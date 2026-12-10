@@ -8,8 +8,10 @@ struct PhoneCalendarWeekView: View {
     @Binding var scrollMark: String?
     let clock: () -> Date
     let openDay: (Date, UUID?) -> Void
+    let removeVisit: ((PhoneCalendarProjection.Visit) -> Void)?
 
     static func dayMark(_ date: Date) -> String { "week.day.\(date.timeIntervalSinceReferenceDate)" }
+    static func rowMark(_ id: String, on date: Date) -> String { "week.row.\(dayMark(date)).\(id)" }
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
@@ -39,8 +41,9 @@ struct PhoneCalendarWeekView: View {
 
                         ForEach(PhoneCalendarDayRow.inOrder(day, now: now, calendar: calendar,
                                                          showCurrentTime: true)) { row in
-                            PhoneCalendarRow(row: row, day: day.date, calendar: calendar, openDay: openDay)
-                                .id("week.row.\(Self.dayMark(day.date)).\(row.id)")
+                            PhoneCalendarRow(row: row, day: day.date, calendar: calendar, now: now,
+                                             openDay: openDay, removeVisit: removeVisit)
+                                .id(Self.rowMark(row.id, on: day.date))
                         }
                         if day.visits.isEmpty && day.blackouts.isEmpty {
                             Text("No visits")
@@ -70,8 +73,11 @@ struct PhoneCalendarMonthView: View {
     let clock: () -> Date
     let selectDay: (Date) -> Void
     let openDay: (Date, UUID?) -> Void
+    let removeVisit: ((PhoneCalendarProjection.Visit) -> Void)?
 
     private static let previewLimit = 3
+    static let selectionMark = "month.selection"
+    static func rowMark(_ id: String) -> String { "month.row.\(id)" }
 
     var body: some View {
         TimelineView(.everyMinute) { _ in
@@ -83,8 +89,9 @@ struct PhoneCalendarMonthView: View {
                         Divider()
                         dayHeading(day.date)
                         ForEach(monthRows(for: day, now: now)) { row in
-                            PhoneCalendarRow(row: row, day: day.date, calendar: calendar, openDay: openDay)
-                                .id("month.row.\(row.id)")
+                                PhoneCalendarRow(row: row, day: day.date, calendar: calendar, now: now,
+                                                 openDay: openDay, removeVisit: removeVisit)
+                                    .id(Self.rowMark(row.id))
                         }
                         if day.visits.isEmpty && day.blackouts.isEmpty {
                             Text("No visits").foregroundStyle(.secondary)
@@ -172,7 +179,7 @@ struct PhoneCalendarMonthView: View {
             HStack { selectedDate(date); Spacer(); openDayButton(date) }
             VStack(alignment: .leading) { selectedDate(date); openDayButton(date) }
         }
-        .id("month.selection")
+        .id(Self.selectionMark)
     }
 
     private func selectedDate(_ date: Date) -> some View {
@@ -318,39 +325,25 @@ private struct PhoneCalendarRow: View {
     let row: PhoneCalendarDayRow
     let day: Date
     let calendar: Calendar
+    let now: Date
     let openDay: (Date, UUID?) -> Void
+    let removeVisit: ((PhoneCalendarProjection.Visit) -> Void)?
 
     var body: some View {
         switch row {
         case .visit(let visit):
-            Button { openDay(day, visit.visitID) } label: {
-                rowContent(title: visit.name, isPaused: visit.status.isPaused) {
-                    Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                    if let label = visit.status.label { Text(label).font(.subheadline) }
-                } indicators: {
-                    HStack(spacing: 6) {
-                        if visit.isRepeating { PhoneCalendarRepeatIcon() }
-                        if visit.isLocked {
-                            Image(systemName: "lock.fill").accessibilityLabel("Time locked")
-                        }
-                        if let icon = visit.status.icon {
-                            Image(systemName: icon).accessibilityHidden(true)
-                        }
+            HStack(spacing: 0) {
+                visitButton(visit)
+                if let removeVisit, visit.removal != nil, visit.time.start > now {
+                    Button { removeVisit(visit) } label: {
+                        PhoneRowActionIcon(systemName: "minus.circle")
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Remove This Visit, \(visit.name)")
+                    .accessibilityIdentifier("calendar.remove.\(visit.id)")
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .modifier(PhoneCalendarVisitSurface(isRepeating: visit.isRepeating, isPaused: visit.status.isPaused))
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("calendar.\(row.id)")
+            .modifier(PhoneCalendarVisitSurface(isRepeating: visit.isRepeating, isPaused: visit.status.isPaused))
             .padding(.bottom, 2)
         case .blackout(let block):
             rowContent(title: block.block.displayName) {
@@ -374,6 +367,36 @@ private struct PhoneCalendarRow: View {
             .foregroundStyle(.red)
             .accessibilityLabel("Current time, \(PhoneCalendarLabels.time(time, calendar: calendar))")
         }
+    }
+
+    private func visitButton(_ visit: PhoneCalendarProjection.Visit) -> some View {
+        Button { openDay(day, visit.visitID) } label: {
+            rowContent(title: visit.name, isPaused: visit.status.isPaused) {
+                Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                if let label = visit.status.label { Text(label).font(.subheadline) }
+            } indicators: {
+                HStack(spacing: 6) {
+                    if visit.isRepeating { PhoneCalendarRepeatIcon() }
+                    if visit.isLocked {
+                        Image(systemName: "lock.fill").accessibilityLabel("Time locked")
+                    }
+                    if let icon = visit.status.icon {
+                        Image(systemName: icon).accessibilityHidden(true)
+                    }
+                }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("calendar.\(row.id)")
     }
 
     private func rowContent<Details: View, Indicators: View>(

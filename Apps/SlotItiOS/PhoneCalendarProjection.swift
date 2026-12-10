@@ -47,6 +47,11 @@ enum PhoneCalendarPeriod: String, CaseIterable, Identifiable {
 
 struct PhoneCalendarProjection: Sendable {
     struct Visit: Identifiable, Sendable {
+        enum Removal: Sendable {
+            case booking(Appointment, revisions: Set<UUID>)
+            case proposal(StandingVisit)
+        }
+
         enum Status: Sendable {
             case scheduled
             case needsNewTime
@@ -86,6 +91,7 @@ struct PhoneCalendarProjection: Sendable {
         let status: Status
         let isRepeating: Bool
         let isLocked: Bool
+        var removal: Removal? = nil
 
         func matches(_ query: String) -> Bool {
             query.isEmpty || name.localizedStandardContains(query) || clientNames.contains { $0.localizedStandardContains(query) }
@@ -106,7 +112,7 @@ struct PhoneCalendarProjection: Sendable {
 
     let days: [Day]
 
-    static func read(_ days: [Date], from store: PracticeStore) throws -> Self {
+    static func read(_ days: [Date], from store: PracticeStore, includesRemoval: Bool) throws -> Self {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = store.timeZone
         let dayKeys = Set(days.map { AppointmentTime.dayKey($0, in: calendar) })
@@ -118,6 +124,11 @@ struct PhoneCalendarProjection: Sendable {
         let previousDay = days.first.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) }
         let projectionDates = [previousDay].compactMap { $0 } + days
         let proposals = try store.projectedStandingVisits(on: projectionDates)
+        let bookings = try store.appointments()
+        let firstDay = days.first ?? .distantFuture
+        let lastDay = days.last.flatMap { calendar.dateInterval(of: .day, for: $0)?.end } ?? .distantPast
+        let unrecorded = includesRemoval ? try store.unrecordedBookingIDs(Set(bookings.lazy
+            .filter { $0.time.start < lastDay && $0.time.end > firstDay }.map(\.id))) : []
         var visits = [String: [Visit]]()
 
         func names(for roster: GroupRoster?, solo: Client?) -> [String] {
@@ -142,16 +153,19 @@ struct PhoneCalendarProjection: Sendable {
         }
 
         let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
-        for booking in try store.appointments() {
+        for booking in bookings {
             let state = states[booking.id]
             let repeating = repeatingIDs.contains(booking.id)
             let locked = state?.phase == .confirmed
             let status: Visit.Status = if state?.overlappingBookingIDs.isEmpty == false { .needsReview }
                 else if pausedBookingIDs.contains(booking.id) { .paused }
                 else { .scheduled }
+            let removal: Visit.Removal? = if let state, state.canEdit, state.overlappingBookingIDs.isEmpty, unrecorded.contains(booking.id) {
+                .booking(booking, revisions: state.headIDs.union(state.confirmationIDs))
+            } else { nil }
             add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
                       clientNames: names(for: booking.group, solo: booking.client), time: booking.time, status: status,
-                      isRepeating: repeating, isLocked: locked))
+                      isRepeating: repeating, isLocked: locked, removal: removal))
         }
 
         for state in states.values where state.phase == .conflict {
@@ -173,7 +187,7 @@ struct PhoneCalendarProjection: Sendable {
                     add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
                               clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client), time: time,
                               status: blocks.contains { $0.overlaps(time) } ? .paused : status,
-                              isRepeating: true, isLocked: false))
+                              isRepeating: true, isLocked: false, removal: includesRemoval ? .proposal(visit) : nil))
                 }
             }
         }

@@ -216,6 +216,7 @@ struct CalendarView: View {
     @State private var dayPreviews: (query: DayQuery, visits: [StandingBookingPreview])?
     @State private var draft: BookingDraft?
     @State private var error: String?
+    @State private var weekRemoval: (summary: String, save: () throws -> Void)?
     @State private var referenceError: String?
     @State private var pendingMove: BookingMovePreview?
     @State private var conflictReview: MacVisitConflictReview?
@@ -287,7 +288,7 @@ struct CalendarView: View {
             Divider()
             if let week {
                 WeekCalendarView(week: week, practice: practice, selection: $day, query: clientFilter,
-                                 openDay: openDay, openVisit: openVisit)
+                                 openDay: openDay, openVisit: openVisit, removeVisit: removeWeekVisit)
             } else if let month {
                 MonthCalendarView(month: month, practice: practice, selection: $day, query: clientFilter,
                                   openDay: openDay, openVisit: openVisit)
@@ -322,6 +323,17 @@ struct CalendarView: View {
         .confirmSkippedBlackoutRestore($skippedBlackout) { occurrence in
             do { try practice.restoreSkippedBlackout(occurrence) }
             catch { self.error = "Couldn’t restore the blackout. Review the calendar and try again." }
+        }
+        .alert("Remove this visit?", isPresented: Binding(
+            get: { weekRemoval != nil }, set: { if !$0 { weekRemoval = nil } }
+        ), presenting: weekRemoval) { request in
+            Button("Keep Visit", role: .cancel) {}
+            Button("Remove This Visit", role: .destructive) {
+                do { try request.save() }
+                catch { self.error = deletionError(error) }
+            }
+        } message: { request in
+            Text(request.summary)
         }
         .focusedSceneValue(\.calendarActions, calendarActions)
         .focusedSceneValue(\.periodNavigation, PeriodNavigation(mode: mode,
@@ -622,7 +634,7 @@ struct CalendarView: View {
                            recordOccurrenceAttendance: recordAttendance, openOccurrenceAttendance: openGroupAttendance,
                            attendanceCorrections: { corrections[$0.id] ?? [] },
                            correctAttendance: correctAttendance, reviewPayment: { paymentAppointment = $0 },
-                           deleteBooking: requestDeletion, deleteProposal: { requestDeletion($0) },
+                           deleteBooking: { requestDeletion($0) }, deleteProposal: { requestDeletion($0) },
                            newAppointment: addAppointment, openClients: openClients, openVisitClient: openVisitClient,
                            blackouts: blackouts,
                            blackoutBookings: Set(appointments.filter { practice.isPausedByBlackout($0) }.map(\.id)),
@@ -717,9 +729,16 @@ struct CalendarView: View {
         }
     }
 
-    private func requestDeletion(_ appointment: Appointment) {
+    private func removeWeekVisit(_ visit: WeekVisitRemoval) {
+        switch visit {
+        case .booking(let appointment): requestDeletion(appointment, onlyThisVisit: true)
+        case .proposal(let proposal): requestDeletion(proposal, onlyThisVisit: true)
+        }
+    }
+
+    private func requestDeletion(_ appointment: Appointment, onlyThisVisit: Bool = false) {
         do {
-            let slot = bookedStandingStarts[appointment.id]?.slot
+            let slot = onlyThisVisit ? nil : bookedStandingStarts[appointment.id]?.slot
             let canDeleteVisit = practice.visitAttendance[appointment.id] == nil
             guard canDeleteVisit || slot.map({ $0.deletedOn == nil }) == true else {
                 throw BookingError.visitHasRecordedOutcome
@@ -728,7 +747,9 @@ struct CalendarView: View {
                   booking.canEdit, booking.time == appointment.time, booking.clientID == appointment.client.id else {
                 throw BookingError.appointmentChanged
             }
-            confirmDeletion(for: appointment.displayName, at: appointment.time, slot: slot, canDeleteVisit: canDeleteVisit) {
+            if onlyThisVisit && !booking.overlappingBookingIDs.isEmpty { throw BookingError.unresolvedConflict }
+            confirmDeletion(for: appointment.displayName, at: appointment.time, slot: slot,
+                            canDeleteVisit: canDeleteVisit, onlyThisVisit: onlyThisVisit) {
                 try practice.deleteBooking(appointment, expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
             }
         } catch {
@@ -736,27 +757,33 @@ struct CalendarView: View {
         }
     }
 
-    private func requestDeletion(_ proposal: StandingVisit, skipping: Bool = false) {
+    private func requestDeletion(_ proposal: StandingVisit, skipping: Bool = false, onlyThisVisit: Bool = false) {
         guard let time = proposal.time else { return }
-        let selectedDay = time.start
-        confirmDeletion(for: proposal.slot.displayName, at: time, slot: skipping ? nil : proposal.slot, skipping: skipping) {
-            try practice.deleteStandingVisit(proposal, on: selectedDay)
+        confirmDeletion(for: proposal.slot.displayName, at: time, slot: skipping || onlyThisVisit ? nil : proposal.slot,
+                        skipping: skipping, onlyThisVisit: onlyThisVisit) {
+            let date = try AppointmentTime(civilDate: proposal.civilDate, minuteOfDay: 720, zone: time.zone, duration: 1)
+            try practice.deleteStandingVisit(proposal, on: date.start)
         }
     }
 
     private func confirmDeletion(for name: String, at time: AppointmentTime, slot: StandingSlot?,
-                                 canDeleteVisit: Bool = true, skipping: Bool = false,
+                                 canDeleteVisit: Bool = true, skipping: Bool = false, onlyThisVisit: Bool = false,
                                  save: @escaping () throws -> Void) {
-        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         let date = time.start.formatted(dateFormat.year())
         let clock = time.start.formatted(Date.FormatStyle(calendar: practice.calendar, timeZone: practice.store.timeZone)
             .hour().minute())
+        let summary = "\(name) · \(date) at \(clock)"
+        if onlyThisVisit {
+            weekRemoval = (summary, save)
+            return
+        }
+        guard let window = NSApp.keyWindow, window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         let canEndSeries = slot.map { $0.deletedOn == nil } == true
         alert.messageText = skipping ? "Skip this visit?" :
             (canEndSeries ? "Delete this visit or end the series?" : "Delete this visit?")
-        alert.informativeText = "\(name) · \(date) at \(clock)"
+        alert.informativeText = summary
         alert.addButton(withTitle: "Cancel")
         let deleteButton = alert.addButton(withTitle: skipping ? "Skip This Visit" : "Delete This Visit")
         deleteButton.hasDestructiveAction = true

@@ -602,6 +602,14 @@ extension PracticeStore {
         return .ready(appointment, revisionIDs: booking.headIDs)
     }
 
+    public func unrecordedBookingIDs(_ appointmentIDs: Set<UUID>) throws -> Set<UUID> {
+        guard !appointmentIDs.isEmpty else { return [] }
+        return try db.read { db in
+            let ledger = try ledgerSnapshot(db)
+            return appointmentIDs.filter { hasUnrecordedOutcome($0, ledger: ledger) }
+        }
+    }
+
     public func cancelUnrecordedBooking(_ appointment: Appointment, expectedRevisionIDs: Set<UUID>,
                                         reason: String, requiringBlackout: Bool = false,
                                         recording: ((BookingEditReceipt) -> Void)? = nil) throws {

@@ -1,3 +1,5 @@
+import SlotItDomain
+import SlotItStore
 import SwiftUI
 
 struct PhoneCalendarJump: Equatable {
@@ -33,6 +35,9 @@ struct PhoneCalendarView<DayContent: View>: View {
     let practice: PhonePractice
     let pendingJump: PhoneCalendarJump?
     let dataRevision: Int
+    private let scheduleHistory: PhoneScheduleHistory?
+    private let writesEnabled: () -> Bool
+    private let onLocalEdit: () -> Void
     private let dayContent: (PhoneCalendarDaySelection) -> DayContent
 
     @State private var standaloneNavigation = PhoneWorkspaceNavigation()
@@ -40,6 +45,8 @@ struct PhoneCalendarView<DayContent: View>: View {
     @State private var displayedKey: LoadKey?
     @State private var failure: LoadKey?
     @State private var reload = 0
+    @State private var removal: PhoneCalendarProjection.Visit?
+    @State private var scheduleError: String?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.locale) private var locale
     @Environment(\.phoneWorkspaceNavigation) private var navigation
@@ -52,6 +59,7 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     private var initialDate: Date { practice.calendar.startOfDay(for: practice.now) }
+    private var canEditSchedule: Bool { scheduleHistory != nil && writesEnabled() }
 
     private var page: PhoneCalendarPosition.Page {
         get { position.page }
@@ -80,10 +88,15 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     init(practice: PhonePractice, pendingJump: PhoneCalendarJump? = nil, dataRevision: Int = 0,
+         scheduleHistory: PhoneScheduleHistory? = nil, writesEnabled: @escaping () -> Bool = { true },
+         onLocalEdit: @escaping () -> Void = {},
          @ViewBuilder dayContent: @escaping (PhoneCalendarDaySelection) -> DayContent) {
         self.practice = practice
         self.pendingJump = pendingJump
         self.dataRevision = dataRevision
+        self.scheduleHistory = scheduleHistory
+        self.writesEnabled = writesEnabled
+        self.onLocalEdit = onLocalEdit
         self.dayContent = dayContent
     }
 
@@ -116,6 +129,11 @@ struct PhoneCalendarView<DayContent: View>: View {
                             }
                             .accessibilityIdentifier("calendar.filter")
                         }
+                        if canEditSchedule, let scheduleHistory, scheduleHistory.undoTitle != nil || scheduleHistory.redoTitle != nil {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                scheduleActions(scheduleHistory)
+                            }
+                        }
                     }
                 }
                 .task(id: LoadRequest(key: key, reload: reload, dataRevision: dataRevision)) { await load(key) }
@@ -127,6 +145,21 @@ struct PhoneCalendarView<DayContent: View>: View {
                     if history.calendar == nil { history.calendar = PhoneCalendarPosition(date: initialDate) }
                 }
         }
+        .alert("Remove this visit?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { visit in
+            Button("Keep Visit", role: .cancel) {}
+            Button("Remove This Visit", role: .destructive) { removeVisit(visit) }
+        } message: { visit in
+            Text("\(visit.name) · \(PhoneStandingFormatting.dateTime(visit.time))")
+        }
+        .alert("Couldn’t update the calendar", isPresented: Binding(
+            get: { scheduleError != nil }, set: { if !$0 { scheduleError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(scheduleError ?? "")
+        }
         .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) {
             if navigation == nil {
                 PhoneNavigationControls(canGoBack: history.canGoBack, canGoForward: history.canGoForward,
@@ -135,6 +168,20 @@ struct PhoneCalendarView<DayContent: View>: View {
         }
         .environment(\.calendar, calendar)
         .environment(\.timeZone, calendar.timeZone)
+    }
+
+    private func scheduleActions(_ scheduleHistory: PhoneScheduleHistory) -> some View {
+        Menu {
+            if let undo = scheduleHistory.undoTitle {
+                Button("Undo \(undo)") { reverse(.undo) }
+            }
+            if let redo = scheduleHistory.redoTitle {
+                Button("Redo \(redo)") { reverse(.redo) }
+            }
+        } label: {
+            Label("Calendar actions", systemImage: "ellipsis.circle")
+        }
+        .accessibilityIdentifier("calendar.schedule-actions")
     }
 
     private var picker: some View {
@@ -236,14 +283,17 @@ struct PhoneCalendarView<DayContent: View>: View {
             if let display, displayedKey == key {
                 let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
                 let days = display.days.map { $0.matching(query) }
+                let requestRemoval: ((PhoneCalendarProjection.Visit) -> Void)? = canEditSchedule ? { removal = $0 } : nil
                 if page.period == .week {
                     PhoneCalendarWeekView(days: days, selected: page.date, calendar: calendar,
-                                          scrollMark: scrollBinding, clock: { practice.now }, openDay: { openDay($0, visitID: $1) })
+                                          scrollMark: scrollBinding, clock: { practice.now },
+                                          openDay: { openDay($0, visitID: $1) }, removeVisit: requestRemoval)
                         .refreshable { await load(key) }
                 } else {
                     PhoneCalendarMonthView(days: days, selected: page.date, calendar: calendar,
                                            scrollMark: scrollBinding, showsAll: Binding(get: { page.showsAllVisits }, set: { page.showsAllVisits = $0 }),
-                                           clock: { practice.now }, selectDay: setDate, openDay: { openDay($0, visitID: $1) })
+                                           clock: { practice.now }, selectDay: setDate,
+                                           openDay: { openDay($0, visitID: $1) }, removeVisit: requestRemoval)
                         .refreshable { await load(key) }
                 }
             } else if failure == key {
@@ -281,14 +331,61 @@ struct PhoneCalendarView<DayContent: View>: View {
     private func load(_ requested: LoadKey) async {
         guard requested.period == .week || requested.period == .month else { return }
         let days = requested.period.days(containing: requested.start, calendar: calendar)
+        let includesRemoval = scheduleHistory != nil
         failure = nil
         do {
-            let snapshot = try await practice.reader.read { try PhoneCalendarProjection.read(days, from: $0) }
+            let snapshot = try await practice.reader.read {
+                try PhoneCalendarProjection.read(days, from: $0, includesRemoval: includesRemoval)
+            }
             guard !Task.isCancelled, requested == key else { return }
             display = snapshot
             displayedKey = requested
         } catch {
             if !Task.isCancelled, requested == key { failure = requested }
+        }
+    }
+
+    private func removeVisit(_ visit: PhoneCalendarProjection.Visit) {
+        guard canEditSchedule, let scheduleHistory, let target = visit.removal else { return }
+        guard visit.time.start > practice.now else {
+            scheduleError = "This visit has already started."
+            return
+        }
+        do {
+            let record: (BookingEditReceipt) -> Void = { scheduleHistory.record($0, title: "Remove Visit") }
+            switch target {
+            case .booking(let appointment, let revisions):
+                try practice.store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: revisions,
+                                                           reason: "Removed from calendar", recording: record)
+            case .proposal(let proposal):
+                let date = try AppointmentTime(civilDate: proposal.civilDate, minuteOfDay: 720, zone: visit.time.zone, duration: 1)
+                try practice.store.cancelStandingVisit(slotID: proposal.slot.id, on: date.start, reason: "Skipped this repeat",
+                                                      expectedProposal: proposal, recording: record)
+            }
+            keepScrollWhenRemoving(visit.id)
+            onLocalEdit()
+        } catch {
+            scheduleError = "The visit couldn’t be removed. Review the current schedule and try again."
+            reload += 1
+        }
+    }
+
+    private func keepScrollWhenRemoving(_ id: String) {
+        let row = "visit.\(id)"
+        if page.period == .week, let day = display?.days.first(where: { page.scrollMark == PhoneCalendarWeekView.rowMark(row, on: $0.date) }) {
+            page.scrollMark = PhoneCalendarWeekView.dayMark(day.date)
+        } else if page.period == .month, page.scrollMark == PhoneCalendarMonthView.rowMark(row) {
+            page.scrollMark = PhoneCalendarMonthView.selectionMark
+        }
+    }
+
+    private func reverse(_ direction: PhoneScheduleHistory.Direction) {
+        guard canEditSchedule, let scheduleHistory else { return }
+        do {
+            if try scheduleHistory.perform(direction, in: practice.store) { onLocalEdit() }
+        } catch {
+            scheduleError = "The calendar has changed. Review the schedule and try again."
+            reload += 1
         }
     }
 

@@ -4,6 +4,14 @@ Updated 2026-12-09.
 
 ## Current focus
 
+- Mac Week has **Remove This Visit…** in the visit’s right-click menu.
+  iPhone Week and Month have a minus button on eligible future visits.
+  The Mac verification build showed the menu item and confirmed and
+  undid Friday’s removal in place through the card’s accessibility action.
+  Signed SlotIt Test on iPhone 13 removed and restored Friday’s booking
+  in Week and the December 24 repeat in Month. December 31 stayed scheduled.
+  The simulator passed removal and Undo for a one-time booking, a booked
+  repeat, and an unbooked repeat while staying in the calendar view.
 - On iPhone, the Day card’s clock icon opens the previous visit note in
   one tap. **Attendees** has search, **Guest**, and eligible clients under
   **Other Attendees**. Signed SlotIt Test on iPhone 13 opened Avery’s

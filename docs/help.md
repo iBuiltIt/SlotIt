@@ -86,6 +86,10 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- Mac and iPhone Day Calendar chapters. Show **Remove This Visit…** in the
+  Mac Week right-click menu and the minus button on future iPhone Week and
+  Month cards. Explain how to confirm one occurrence and undo from the same
+  view. Update `ios-calendar-periods.png` where it shows a future visit.
 - Mac and iPhone Day Calendar and Attendance chapters. Show the far-right
   circle for recording expected attendees, opening the panel to check who
   came and who pays, and reopening saved attendance to correct it. Explain

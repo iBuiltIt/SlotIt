@@ -188,6 +188,11 @@ struct CalendarClientFilter: View {
     }
 }
 
+enum WeekVisitRemoval {
+    case booking(Appointment)
+    case proposal(StandingVisit)
+}
+
 private struct CalendarOverviewAppointment: Identifiable {
     let id: UUID
     let name: String
@@ -196,6 +201,7 @@ private struct CalendarOverviewAppointment: Identifiable {
     let group: GroupRoster?
     let isRepeating: Bool
     let isPaused: Bool
+    let removal: WeekVisitRemoval
 
     init(_ appointment: Appointment, isRepeating: Bool, isPaused: Bool) {
         id = appointment.id
@@ -205,6 +211,7 @@ private struct CalendarOverviewAppointment: Identifiable {
         group = appointment.group
         self.isRepeating = isRepeating
         self.isPaused = isPaused
+        removal = .booking(appointment)
     }
 
     init(_ visit: StandingVisit, isPaused: Bool) {
@@ -215,6 +222,7 @@ private struct CalendarOverviewAppointment: Identifiable {
         group = visit.slot.group?.roster
         isRepeating = true
         self.isPaused = isPaused
+        removal = .proposal(visit)
     }
 }
 
@@ -335,6 +343,7 @@ private struct CalendarOverviewAppointmentRow: View {
     let style: Style
     let selectDay: () -> Void
     let openVisit: () -> Void
+    var removeVisit: (() -> Void)? = nil
 
     var body: some View {
         let time = appointment.time?.start.formatted(calendarOverviewClock(calendar))
@@ -381,6 +390,12 @@ private struct CalendarOverviewAppointmentRow: View {
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { openVisit() }
         .accessibilityAction(named: Text("Show in Day view")) { openVisit() }
+        .accessibilityActions {
+            if let removeVisit { Button("Remove This Visit…", action: removeVisit) }
+        }
+        .contextMenu {
+            if let removeVisit { Button("Remove This Visit…", role: .destructive, action: removeVisit) }
+        }
     }
 
     private func inlineRow(time: String?) -> some View {
@@ -470,6 +485,7 @@ struct WeekCalendarView: View {
     let query: String
     let openDay: (Date) -> Void
     let openVisit: (UUID, Date) -> Void
+    let removeVisit: (WeekVisitRemoval) -> Void
 
     private let headingHeight: CGFloat = 54
     private let rowSpacing: CGFloat = 3
@@ -589,9 +605,11 @@ struct WeekCalendarView: View {
                 }
                 switch entry {
                 case .appointment(let appointment):
+                    let canRemove = appointment.time != nil && practice.visitAttendance[appointment.id] == nil
                     CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week,
                                                    selectDay: { selection = day.date },
-                                                   openVisit: { openVisit(appointment.id, day.date) })
+                                                   openVisit: { openVisit(appointment.id, day.date) },
+                                                   removeVisit: canRemove ? { removeVisit(appointment.removal) } : nil)
                 case .blackout(let occurrence):
                     CalendarWeekBlackoutRow(occurrence: occurrence, calendar: week.calendar)
                 }

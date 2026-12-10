@@ -37,6 +37,11 @@ data, backend paths, and native conflict reviews for those records.
   Moving or resizing requires fresh agreement and keeps the old confirmation
   in history. Cancellation preserves the dated identity. Reinstatement checks
   current occupancy. A batch commit covers at most seven consecutive dates.
+- In Mac Week, right-click an eligible visit and choose **Remove This Visit…**.
+  On iPhone, the minus button opens the same confirmation for an eligible
+  future visit in Week or Month. Show the full name, date, and time. Remove
+  only the confirmed occurrence, with no charge, and keep the calendar view,
+  date and filter. Undo restores the occurrence from that view.
 - In iPhone Day, holding and dragging an eligible visit previews a same-day
   start in 15-minute steps. Keep its duration and move only that occurrence.
   Locked, paused, held, and recorded visits stay in place. An occupied drop

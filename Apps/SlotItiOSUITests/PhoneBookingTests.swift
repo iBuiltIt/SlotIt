@@ -406,6 +406,67 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testWeekAndMonthRemoveOnlyTheChosenVisitAndUndoInPlace() {
+        let app = launchSamplePractice(minute: 510)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+        let oneOff = visits(in: app).firstMatch
+        XCTAssertTrue(oneOff.waitForExistence(timeout: 8))
+        let oneOffID = String(oneOff.identifier.dropFirst("day.visit.".count))
+
+        element("day.open.600", in: app).tap()
+        chooseClient("Robin Example", in: app)
+        element("standing.repeat", in: app).tap()
+        labelled("Weekly", in: app).tap()
+        app.buttons["booking.save"].tap()
+        let bookedRepeat = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "Robin Example")).firstMatch
+        XCTAssertTrue(bookedRepeat.waitForExistence(timeout: 8), app.debugDescription)
+        let bookedRepeatID = String(bookedRepeat.identifier.dropFirst("day.visit.".count))
+
+        labelled("Week", in: app).tap()
+        removeAndUndoCalendarVisit(oneOffID, name: "Avery Example", period: "Week", in: app)
+        removeAndUndoCalendarVisit(bookedRepeatID, name: "Robin Example", period: "Week", in: app)
+
+        labelled("Month", in: app).tap()
+        let tenth = element("calendar.month.day.2026-12-10", in: app)
+        XCTAssertTrue(tenth.waitForExistence(timeout: 8))
+        tenth.tap()
+        let projected = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.visit.", "Robin Example"
+        )).firstMatch
+        XCTAssertTrue(projected.waitForExistence(timeout: 8), app.debugDescription)
+        let projectedID = String(projected.identifier.dropFirst("calendar.visit.".count))
+        removeAndUndoCalendarVisit(projectedID, name: "Robin Example", period: "Month", in: app)
+        XCTAssertTrue(tenth.isSelected)
+
+        element("calendar.month.day.2026-12-17", in: app).tap()
+        XCTAssertTrue(projected.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertNotEqual(projected.identifier, "calendar.visit.\(projectedID)")
+    }
+
+    @MainActor
+    private func removeAndUndoCalendarVisit(_ id: String, name: String, period: String, in app: XCUIApplication) {
+        let remove = element("calendar.remove.\(id)", in: app)
+        XCTAssertTrue(remove.waitForExistence(timeout: 8), app.debugDescription)
+        remove.tap()
+        let confirmation = app.alerts["Remove this visit?"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(confirmation.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.exists)
+        confirmation.buttons["Remove This Visit"].tap()
+
+        let visit = element("calendar.visit.\(id)", in: app)
+        XCTAssertTrue(visit.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.navigationBars[period].exists)
+        openDayScheduleActions(in: app, identifier: "calendar.schedule-actions")
+        labelled("Undo Remove Visit", in: app).tap()
+        XCTAssertTrue(visit.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.navigationBars[period].exists)
+    }
+
+    @MainActor
     func testCreatesAndBooksAGroupFromTheClientProfile() {
         let app = launchSamplePractice(priced: true)
         createExamplePair(in: app)
@@ -2255,8 +2316,8 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
-    private func openDayScheduleActions(in app: XCUIApplication) {
-        let actions = element("day.schedule-actions", in: app)
+    private func openDayScheduleActions(in app: XCUIApplication, identifier: String = "day.schedule-actions") {
+        let actions = element(identifier, in: app)
         if actions.exists, actions.isHittable {
             actions.tap()
             return
