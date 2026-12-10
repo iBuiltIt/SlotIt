@@ -206,6 +206,7 @@ struct CalendarView: View {
     @Binding var mode: CalendarDisplayMode
     @Binding var clientFilter: ClientViewFilter
     @Binding var dayJump: DayTimelineJump?
+    @Binding var titleBarCommand: CalendarTitleBarCommand?
     let createClient: () -> Void
     let openClients: () -> Void
     let openVisitClient: (UUID, UUID) -> Void
@@ -306,20 +307,12 @@ struct CalendarView: View {
                 calendarContent(dayAppointments)
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: createClient) { Label("Create client", systemImage: "person.badge.plus") }
-                    .help("Create client (⇧⌘N)")
-                Button { newAppointment() } label: { Label("New Appointment…", systemImage: "plus") }
-                    .help("New Appointment (⌘N)")
-                    .disabled(practice.activeClients.isEmpty)
-                Button { startBlackout() } label: { Label("Block Time…", systemImage: "calendar.badge.minus") }
-                    .help("Block Time")
-                if mode == .day {
-                    SkippedBlackoutMenu(occurrences: practice.trainerBlocks.compactMap { $0.skippedOccurrence(on: day) }) {
-                        skippedBlackout = $0
-                    }
-                }
+        .onChange(of: titleBarCommand) { _, command in
+            guard let command else { return }
+            switch command.kind {
+            case .newAppointment: newAppointment()
+            case .blockTime: startBlackout()
+            case .restoreSkippedBlackout(let occurrence): skippedBlackout = occurrence
             }
         }
         .confirmSkippedBlackoutRestore($skippedBlackout) { occurrence in

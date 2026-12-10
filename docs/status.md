@@ -1,9 +1,18 @@
 # Project status
 
-Updated 2026-12-09.
+Updated 2026-12-10.
 
 ## Current focus
 
+- The Mac title bar keeps **Create client**, **New Appointment**, and **Block Time**
+  on every workspace screen. They stay visible on Calendar. On Clients,
+  Overview, and the other screens they stay invisible, so the traffic lights,
+  **SlotIt**, and **Back** and **Forward** do not move. **Skipped Blackouts**
+  still appears only on a Day that has one. The verification build walked
+  Overview, Clients, and Calendar with repeated clicks on the same **Back**
+  spot, and Calendar, Clients, and Overview with repeated clicks on the same
+  **Forward** spot. **Block Time** opened and **Cancel** closed it. That
+  window had no clients.
 - **Attendees** stays available after attendance is saved, on the Mac and
   the iPhone, in Day and in History. The booked person is a toggle. Turning
   **Attendance recorded** off and saving clears the outcome and returns the

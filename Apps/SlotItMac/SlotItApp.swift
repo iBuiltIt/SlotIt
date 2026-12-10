@@ -92,6 +92,51 @@ struct SlotItApp: App {
     }
 }
 
+private struct WorkspaceTitleBar: ToolbarContent {
+    let shown: Bool
+    let paused: Bool
+    let canBook: Bool
+    let skipped: [TrainerBlock.Occurrence]
+    let createClient: () -> Void
+    let send: (CalendarTitleBarCommand.Kind) -> Void
+
+    var body: some ToolbarContent {
+        if #available(macOS 26, *), !shown {
+            titleBarItems.sharedBackgroundVisibility(.hidden)
+        } else {
+            titleBarItems
+        }
+    }
+
+    private var titleBarItems: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            // Invisible copies keep the title bar the same width off Calendar, so the
+            // traffic lights, SlotIt, and Back and Forward stay put.
+            titleButton("Create client", systemImage: "person.badge.plus", help: "Create client (⇧⌘N)",
+                        enabled: shown && !paused, action: createClient)
+            titleButton("New Appointment…", systemImage: "plus", help: "New Appointment (⌘N)",
+                        enabled: shown && !paused && canBook) { send(.newAppointment) }
+            titleButton("Block Time…", systemImage: "calendar.badge.minus", help: "Block Time",
+                        enabled: shown && !paused) { send(.blockTime) }
+            if shown, !skipped.isEmpty {
+                SkippedBlackoutMenu(occurrences: skipped) { send(.restoreSkippedBlackout($0)) }
+            }
+        }
+    }
+
+    private func titleButton(_ title: String, systemImage: String, help: String, enabled: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+        }
+        .help(shown ? help : "")
+        .disabled(!enabled)
+        .opacity(shown ? 1 : 0)
+        .accessibilityHidden(!shown)
+        .allowsHitTesting(shown)
+    }
+}
+
 struct WorkspaceNavigation {
     let calendar: () -> Void
     let clients: () -> Void
@@ -143,6 +188,17 @@ private struct WorkspaceShortcutMonitor: NSViewRepresentable {
 struct CalendarActions {
     let newAppointment: (() -> Void)?
     let addClient: () -> Void
+}
+
+struct CalendarTitleBarCommand: Equatable {
+    enum Kind: Equatable {
+        case newAppointment
+        case blockTime
+        case restoreSkippedBlackout(TrainerBlock.Occurrence)
+    }
+
+    let id = UUID()
+    let kind: Kind
 }
 
 struct PeriodNavigation {
@@ -440,6 +496,7 @@ struct WorkspaceView: View {
     @State private var clientAttentionOnly = false
     @State private var clientSearchRequest = 0
     @State private var planningHistory: [UUID: WorkspacePlanning] = [:]
+    @State private var calendarTitleBarCommand: CalendarTitleBarCommand?
 
     init(practice: CalendarPractice, profileDraftGuard: ProfileDraftGuard) {
         self.practice = practice
@@ -465,6 +522,13 @@ struct WorkspaceView: View {
             workspaceContent.disabled(macSyncEditsPaused)
         }
         .frame(maxHeight: .infinity, alignment: .top)
+        .toolbar {
+            WorkspaceTitleBar(shown: showsCalendarToolbar, paused: macSyncEditsPaused,
+                              canBook: !practice.activeClients.isEmpty, skipped: calendarSkippedBlackouts,
+                              createClient: createClient) { kind in
+                calendarTitleBarCommand = CalendarTitleBarCommand(kind: kind)
+            }
+        }
         .environment(\.tracksPayments, practice.tracksPayments)
         .sheet(item: planningPresentation) { planning in
             planning.sheet.content(practice: practice, draft: planning.draft,
@@ -501,6 +565,7 @@ struct WorkspaceView: View {
             case .calendar, .calendarPosition, .calendarVisit:
                 CalendarView(practice: practice, day: $day, mode: $calendarMode,
                              clientFilter: $clientFilter, dayJump: $dayJump,
+                             titleBarCommand: $calendarTitleBarCommand,
                              createClient: createClient,
                              openClients: openClients, openVisitClient: openVisitClient, openPlanning: openPlannedAttendees,
                              openDate: { mode, date in
@@ -720,6 +785,15 @@ struct WorkspaceView: View {
         .labelsHidden()
         .frame(minWidth: macSyncReview == nil ? 180 : 160, idealWidth: macSyncReview == nil ? 280 : 160,
                maxWidth: 280)
+    }
+
+    private var showsCalendarToolbar: Bool {
+        (activePlanning?.source ?? route).isCalendar
+    }
+
+    private var calendarSkippedBlackouts: [TrainerBlock.Occurrence] {
+        guard showsCalendarToolbar, calendarMode == .day else { return [] }
+        return practice.trainerBlocks.compactMap { $0.skippedOccurrence(on: day) }
     }
 
     private var isClients: Bool {
