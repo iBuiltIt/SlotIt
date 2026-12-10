@@ -243,7 +243,8 @@ struct AttendanceRosterEditor: View {
                 for id in decision.attendeeIDs where scheduled.contains(where: { $0.id == id }) == false {
                     if let person = names[id] { added.append(person) }
                 }
-            } else if let decision = try store.attendanceReview(appointmentID: appointment.id).decision {
+            } else if appointment.group == nil,
+                      let decision = try store.attendanceReview(appointmentID: appointment.id).decision {
                 recording = true
                 hadAttendance = true
                 present = decision.kind == .attended ? [appointment.client.id] : []

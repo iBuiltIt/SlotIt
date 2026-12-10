@@ -176,7 +176,8 @@ extension PracticeStore {
                                      recording: Bool) throws {
         guard guests >= 0 else { throw AttendanceError.invalidEntry }
         try db.write { db in
-            let booking = try ledgerBooking(appointment.id, in: db)
+            guard let booking = try bookingStates(in: db).first(where: { $0.id == appointment.id })
+            else { throw ScheduleError.appointmentUnavailable }
             guard booking.time == appointment.time, booking.clientID == appointment.client.id,
                   booking.group == appointment.group else { throw AttendanceError.outcomeChanged }
             var snapshot = try ledgerSnapshot(db)

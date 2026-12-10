@@ -905,6 +905,22 @@ import Testing
     #expect(try other.soloPackages(clientID: recipient.id).balances == [longer: 3])
 }
 
+@Test func anUnrecordedGroupVisitSavesItsRoster() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let plan = SessionPricing.Plan(name: "Regular", prices: [.init(duration: 90, people: 2, cents: 10_000)])
+    try store.saveSessionPricing(SessionPricing(durations: [90], maximumPeople: 2, plans: [plan]), expectedRevisionID: nil)
+    let jack = try store.addClient(name: "Jack Example")
+    let karen = try store.addClient(name: "Karen Example")
+    let group = try store.createClientGroup(memberIDs: [jack.id, karen.id],
+                                            defaults: GroupDefaults(planID: plan.id, duration: 90))
+    let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: try practice.time(540))
+    #expect(try store.groupAttendanceReviews()[visit.id]?.decision == nil)
+
+    try store.saveAttendanceRoster(for: visit, present: [jack.id, karen.id], guests: 0, recording: true)
+    #expect(try store.groupAttendanceReviews()[visit.id]?.decision?.attendeeIDs == [jack.id, karen.id])
+}
+
 @Test func savedSoloAttendanceCanBeReplacedAndCleared() throws {
     let practice = LedgerPractice()
     let store = try practice.open()

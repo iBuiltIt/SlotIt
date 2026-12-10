@@ -305,7 +305,9 @@ struct SessionsView: View {
             }
         }
         .sheet(item: $attendanceRoster, onDismiss: reload) { appointment in
-            AttendanceRosterEditor(store: practice.store, appointment: appointment, didSave: {})
+            AttendanceRosterEditor(store: practice.store, appointment: appointment) {
+                practice.refreshPackageBalances()
+            }
         }
         .sheet(item: $attendance, onDismiss: reload) { session in
             GroupAttendanceEditor(practice: practice, session: session, mode: .attendance, heading: "Attendance") { kind in
