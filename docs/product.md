@@ -90,6 +90,8 @@ data, backend paths, and native conflict reviews for those records.
   contents have their own backup.
 - In iPhone Day, **Open Client** opens the profile for a solo visit or the
   owner’s profile for a group visit with an owner. Back returns to the visit.
+  **View** beside an attendee opens that person’s profile.
+  A jump from History scrolls to the visit without highlighting the card.
   **Web Links** in a solo visit’s actions uses the client’s saved links.
   **Menu → Clients** always opens the client list. Back and Forward still
   revisit profiles and History.
@@ -115,8 +117,16 @@ data, backend paths, and native conflict reviews for those records.
   visit has a drop-in or someone planned away, the circle opens the visit
   panel to review the roster first. Opening the panel creates no outcome.
   With the panel open, the circle saves the checked attendees and their
-  payment choices together. The saved check opens the panel for corrections.
-  In Mac Day, **Attendees** adds people to the attendance draft or opens the
+  payment choices together. On an eligible attendee’s row, tap `$!` to
+  charge them separately or `$` to use the visit payer. The saved check
+  opens the panel for corrections.
+  Show matching available credit beside the payer symbol. In the panel,
+  use the selected roster, payer, and booked duration, including credit
+  already assigned to this visit. Show the number of people covered after
+  the count, as in `7×1` for seven sessions that cover one person. Zero
+  matching sessions leaves attendance available. The iPhone card shows
+  available credit for the scheduled visit.
+  In Day, **Attendees** adds people to the attendance draft or opens the
   roster for a future visit. Uncheck anyone who did not come and use the
   circle again to save the correction. The card opens its details even when
   attendance needs review. Offer available review actions and visit notes

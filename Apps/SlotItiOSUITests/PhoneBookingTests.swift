@@ -53,7 +53,7 @@ final class PhoneBookingTests: XCTestCase {
         let save = element("save-attendance", in: app)
 
         actions.tap()
-        XCTAssertTrue(labelled("Planned Attendees…", in: app).waitForExistence(timeout: 5))
+        XCTAssertTrue(labelled("Attendees…", in: app).waitForExistence(timeout: 5))
         XCTAssertFalse(attendance.exists)
 
         func relaunch(at minute: Int) {
@@ -75,27 +75,20 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
         save.tap()
         XCTAssertTrue(save.waitForNonExistence(timeout: 8))
-        let attended = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "Attended")).firstMatch
-        XCTAssertTrue(attended.waitForExistence(timeout: 8), app.debugDescription)
+        let circle = app.buttons["day.attendance.\(id)"]
+        XCTAssertTrue(circle.wait(for: \.label, toEqual: "Edit attendance, Attended for Avery Example", timeout: 8))
 
         relaunch(at: 540)
         actions.tap()
         attendance.tap()
         XCTAssertTrue(outcome.waitForExistence(timeout: 8))
-        outcome.tap()
-        labelled("Clear attendance", in: app).tap()
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
-        save.tap()
-        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
-        actions.tap()
-        attendance.tap()
         saveNoShow(in: app)
         let missed = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "No-show")).firstMatch
         XCTAssertTrue(missed.waitForExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor
-    func testPurchaseFundsAttendanceAndClearingReturnsTheSession() {
+    func testPurchaseFundsAttendanceAndCorrectingToNoShowReturnsTheSession() {
         let app = launchSamplePractice(priced: true)
         openWorkspacePage("Clients", in: app)
         labelled("Avery Example", in: app).tap()
@@ -139,7 +132,8 @@ final class PhoneBookingTests: XCTestCase {
         labelled("Attendance…", in: app).tap()
         XCTAssertTrue(outcome.waitForExistence(timeout: 8))
         outcome.tap()
-        labelled("Clear attendance", in: app).tap()
+        XCTAssertFalse(labelled("Clear attendance", in: app).exists)
+        labelled("No-show", in: app).tap()
         XCTAssertTrue(effect.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(effect.label.contains("Returns 1 session"), effect.label)
         save.tap()
@@ -440,7 +434,8 @@ final class PhoneBookingTests: XCTestCase {
         element("visit-actions-\(id)", in: app).tap()
         labelled("Open Client", in: app).tap()
         goBack(from: "Avery Example", to: "Day", in: app)
-        XCTAssertTrue(groupVisit.isSelected)
+        XCTAssertTrue(groupVisit.isHittable)
+        XCTAssertFalse(groupVisit.isSelected)
         openNeedsAttention(in: app)
         let actions = element("history-visit-actions-\(id)", in: app)
         XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
@@ -553,6 +548,7 @@ final class PhoneBookingTests: XCTestCase {
         circle.tap()
         let attending = dayAttending("Avery Example", in: app)
         XCTAssertTrue(attending.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(labelled("Clear recorded attendance", in: app).exists)
         attending.tap()
         XCTAssertTrue(circle.wait(for: \.isEnabled, toEqual: true, timeout: 5), app.debugDescription)
         XCTAssertFalse(app.buttons["Save Attendance"].exists)
@@ -578,25 +574,45 @@ final class PhoneBookingTests: XCTestCase {
         circle.tap()
         let absent = dayAttending("Robin Example", in: app)
         XCTAssertTrue(absent.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(labelled("0 matching sessions available for 2 people", in: app).exists)
         absent.tap()
-        let addDropIn = element("day.add-attendance-drop-in", in: app)
-        addDropIn.tap()
-        let dropIn = app.buttons["Sam Example"]
+        XCTAssertTrue(labelled("0 matching sessions available for 1 person", in: app).exists)
+        let attendees = app.buttons["day.attendees"]
+        XCTAssertTrue(attendees.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(app.buttons.matching(identifier: "day.attendees").count, 1)
+        XCTAssertFalse(labelled("Add Drop-in…", in: app).exists)
+        XCTAssertFalse(labelled("Clear recorded attendance", in: app).exists)
+        attendees.tap()
+        let dropIn = labelled("Sam Example", in: app)
         XCTAssertTrue(dropIn.waitForExistence(timeout: 5), app.debugDescription)
         dropIn.tap()
         let charge = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "day.charge-self.", "Charge Self for Sam")).firstMatch
         XCTAssertTrue(charge.waitForExistence(timeout: 5), app.debugDescription)
+        let attendee = dayAttending("Sam Example", in: app)
+        XCTAssertLessThan(abs(charge.frame.midY - attendee.frame.midY), attendee.frame.height / 2)
+        XCTAssertEqual(charge.value as? String, "Uses visit payer")
+        XCTAssertTrue(charge.label.contains("0 matching sessions available for 1 person"), charge.label)
         charge.tap()
-        XCTAssertTrue(labelled("Sam Example · Needs payment", in: app).waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertFalse(app.buttons["Save Attendance"].exists)
+        XCTAssertEqual(charge.value as? String, "Uses own sessions")
+        XCTAssertFalse(labelled("Sam Example · Needs payment", in: app).exists)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "Save attendance")).firstMatch.exists)
+        XCTAssertTrue(visit.label.contains("0 sessions remaining"), visit.label)
         circle.tap()
         XCTAssertTrue(absent.waitForNonExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(circle.wait(for: \.label, toEqual: "Edit attendance, 2 people attended for Example Pair", timeout: 8))
         circle.tap()
         XCTAssertTrue(absent.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(absent.value as? String, "0")
-        XCTAssertEqual(charge.value as? String, "1")
+        XCTAssertEqual(charge.value as? String, "Uses own sessions")
+
+        app.buttons["View Robin Example"].tap()
+        XCTAssertTrue(app.navigationBars["Robin Example"].waitForExistence(timeout: 8), app.debugDescription)
+        goBack(from: "Robin Example", to: "Day", in: app)
+        app.buttons["View Sam Example"].tap()
+        XCTAssertTrue(app.navigationBars["Sam Example"].waitForExistence(timeout: 8), app.debugDescription)
+        goBack(from: "Sam Example", to: "Day", in: app)
+        XCTAssertTrue(visit.isHittable)
     }
 
     @MainActor
@@ -709,7 +725,8 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(visit.waitForExistence(timeout: 5))
         tapCalendarForward(in: app)
         XCTAssertTrue(element(dayVisitID, in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(element(dayVisitID, in: app).isSelected)
+        XCTAssertTrue(element(dayVisitID, in: app).isHittable)
+        XCTAssertFalse(element(dayVisitID, in: app).isSelected)
     }
 
     #if !targetEnvironment(simulator)
@@ -1026,7 +1043,8 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
 
         goBack(from: "Avery Example", to: "Day", in: app)
-        XCTAssertTrue(visit.isSelected)
+        XCTAssertTrue(visit.isHittable)
+        XCTAssertFalse(visit.isSelected)
         actions.tap()
         let webLinks = labelled("Web Links", in: app)
         XCTAssertTrue(webLinks.waitForExistence(timeout: 5), app.debugDescription)
@@ -1104,7 +1122,8 @@ final class PhoneBookingTests: XCTestCase {
         historyVisit.tap()
 
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
+        XCTAssertTrue(element("day.visit.\(id)", in: app).isHittable)
+        XCTAssertFalse(element("day.visit.\(id)", in: app).isSelected)
         assertWorkspaceNavigation(in: app, back: true, forward: false)
         app.buttons["calendar.back"].tap()
         XCTAssertTrue(element("history-visit-\(id)", in: app).waitForExistence(timeout: 5))
@@ -1125,7 +1144,8 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(element("session-log-filter", in: app).label.contains("Scheduled"))
         tapCalendarForward(in: app)
         XCTAssertTrue(element("day.visit.\(id)", in: app).waitForExistence(timeout: 5))
-        XCTAssertTrue(element("day.visit.\(id)", in: app).isSelected)
+        XCTAssertTrue(element("day.visit.\(id)", in: app).isHittable)
+        XCTAssertFalse(element("day.visit.\(id)", in: app).isSelected)
     }
 
     @MainActor
@@ -1181,13 +1201,15 @@ final class PhoneBookingTests: XCTestCase {
         labelled("Show in Calendar", in: app).tap()
         let calendarVisit = element("day.visit.\(first)", in: app)
         XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5), app.debugDescription)
-        XCTAssertTrue(calendarVisit.isSelected)
+        XCTAssertTrue(calendarVisit.isHittable)
+        XCTAssertFalse(calendarVisit.isSelected)
 
         element("calendar.back", in: app).tap()
         XCTAssertTrue(source.waitForExistence(timeout: 5), app.debugDescription)
         tapCalendarForward(in: app)
         XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5))
-        XCTAssertTrue(calendarVisit.isSelected)
+        XCTAssertTrue(calendarVisit.isHittable)
+        XCTAssertFalse(calendarVisit.isSelected)
 
         element("visit-actions-\(first)", in: app).tap()
         labelled("Attendance…", in: app).tap()
@@ -1198,7 +1220,8 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(element("session-log-filter", in: app).label.contains("Needs Attention"))
         tapCalendarForward(in: app)
         XCTAssertTrue(calendarVisit.waitForExistence(timeout: 5))
-        XCTAssertTrue(calendarVisit.isSelected)
+        XCTAssertTrue(calendarVisit.isHittable)
+        XCTAssertFalse(calendarVisit.isSelected)
         XCTAssertTrue(calendarVisit.label.localizedCaseInsensitiveContains("No-show"), calendarVisit.label)
     }
 

@@ -1547,19 +1547,8 @@ final class CalendarPractice {
 
     func sessionsRemaining(for clientID: UUID?, group roster: GroupRoster?, duration: Int?) -> Int? {
         guard tracksPayments else { return nil }
-        guard let roster else { return clientID.flatMap { soloSessionsRemaining(for: $0, duration: duration) } }
-        guard let ownerID = groupOwnerID(for: roster), let duration, (1...1440).contains(duration) else { return nil }
-        let sessions = GroupPackage.remainingSessions(duration: duration, headcount: roster.members.count,
-                                                      balances: soloPackageBalances[ownerID, default: [:]])
-        return 4 * sessions
-    }
-
-    private func soloSessionsRemaining(for clientID: UUID, duration: Int?) -> Int? {
-        let legacy = sessionBalances[clientID].flatMap { $0.purchased > 0 ? $0.remainingQuarterUnits : nil }
-        guard let duration, let packages = soloPackageBalances[clientID] else { return legacy }
-        let eligible = packages.filter { $0.key.duration == duration }
-        guard !eligible.isEmpty else { return legacy }
-        return 4 * eligible.values.reduce(0, +) + max(0, legacy ?? 0)
+        return DayVisitBalances(sessions: sessionBalances, packages: soloPackageBalances)
+            .remainingQuarterUnits(clientID: clientID, group: roster, ownerID: roster.flatMap(groupOwnerID(for:)), duration: duration)
     }
 
     func standingVisits(on day: Date) -> [StandingVisit] {

@@ -37,6 +37,11 @@ public struct GroupAttendancePreview: Equatable, Sendable {
     }
 }
 
+public struct DayAttendanceCredit: Equatable, Sendable {
+    public let quarterUnits: Int
+    public let headcount: Int
+}
+
 public enum GroupAttendanceSaveResult: Equatable, Sendable {
     case recorded(GroupAttendanceReview)
     case review(GroupAttendancePreview)
@@ -69,7 +74,18 @@ extension PracticeStore {
         try previewGroupAttendance(in: session, attendeeIDs: attendeeIDs, guestCount: guestCount,
                                    useSmallerPackage: useSmallerPackage, appliesPrepaidSession: false,
                                    additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
-                                   selfChargingDropIns: selfChargingDropIns)
+                                   selfChargingDropIns: selfChargingDropIns).preview
+    }
+
+    /// Counts credit usable for the draft before saving, including credit already held by this visit.
+    public func previewDayGroupAttendance(_ attendeeIDs: Set<UUID>?, guestCount: Int, useSmallerPackage: Bool?,
+                                          selfChargingMembers: Set<UUID>?, selfChargingDropIns: Set<UUID>?,
+                                          in session: GroupAttendanceSession) throws
+        -> (preview: GroupAttendancePreview, matchingCredit: [UUID: DayAttendanceCredit]) {
+        try previewGroupAttendance(in: session, attendeeIDs: attendeeIDs, guestCount: guestCount,
+                                   useSmallerPackage: useSmallerPackage, appliesPrepaidSession: false,
+                                   selfChargingMembers: selfChargingMembers, selfChargingDropIns: selfChargingDropIns,
+                                   includesMatchingSessions: true)
     }
 
     public func previewGroupAttendanceChoice(_ choiceID: UUID, in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
@@ -78,25 +94,25 @@ extension PracticeStore {
         }
         return try previewGroupAttendance(in: session, attendeeIDs: choice.decision?.attendeeIDs,
                                           guestCount: choice.decision?.guestCount ?? 0, useSmallerPackage: nil,
-                                          appliesPrepaidSession: false, recordedChoiceID: choiceID)
+                                          appliesPrepaidSession: false, recordedChoiceID: choiceID).preview
     }
 
     public func previewGroupPayerChange(to clientID: UUID, in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
         try previewGroupAttendance(in: session, attendeeIDs: session.review?.decision?.attendeeIDs,
                                    guestCount: session.review?.decision?.guestCount ?? 0, useSmallerPackage: nil,
-                                   appliesPrepaidSession: false, reassignPayerTo: clientID)
+                                   appliesPrepaidSession: false, reassignPayerTo: clientID).preview
     }
 
     public func previewGroupPrepaidSession(in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
         try previewGroupAttendance(in: session, attendeeIDs: session.review?.decision?.attendeeIDs,
                                    guestCount: session.review?.decision?.guestCount ?? 0, useSmallerPackage: nil,
-                                   appliesPrepaidSession: true)
+                                   appliesPrepaidSession: true).preview
     }
 
     public func previewGroupPersonalSession(for clientID: UUID, in session: GroupAttendanceSession) throws -> GroupAttendancePreview {
         try previewGroupAttendance(in: session, attendeeIDs: session.review?.decision?.attendeeIDs,
                                    guestCount: session.review?.decision?.guestCount ?? 0, useSmallerPackage: nil,
-                                   appliesPrepaidSession: false, appliesPersonalSessionFor: clientID)
+                                   appliesPrepaidSession: false, appliesPersonalSessionFor: clientID).preview
     }
 
     private func previewGroupAttendance(in session: GroupAttendanceSession, attendeeIDs: Set<UUID>?,
@@ -104,7 +120,9 @@ extension PracticeStore {
                                         appliesPrepaidSession: Bool, appliesPersonalSessionFor: UUID? = nil,
                                         additionalOwnSessions: Set<UUID> = [], selfChargingMembers: Set<UUID>? = nil,
                                         selfChargingDropIns: Set<UUID>? = nil,
-                                        reassignPayerTo: UUID? = nil, recordedChoiceID: UUID? = nil) throws -> GroupAttendancePreview {
+                                        reassignPayerTo: UUID? = nil, recordedChoiceID: UUID? = nil,
+                                        includesMatchingSessions: Bool = false) throws
+        -> (preview: GroupAttendancePreview, matchingCredit: [UUID: DayAttendanceCredit]) {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
             let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
@@ -112,13 +130,37 @@ extension PracticeStore {
             if hasUnrecordedOutcome(session.id, ledger: snapshot) {
                 try requireCertainRecurringAttendees(for: live, in: db)
             }
-            return try groupAttendancePreview(attendeeIDs, guestCount: guestCount, useSmallerPackage: useSmallerPackage,
+            let preview = try groupAttendancePreview(attendeeIDs, guestCount: guestCount, useSmallerPackage: useSmallerPackage,
                                               in: live, snapshot: snapshot, appliesPrepaidSession: appliesPrepaidSession,
                                               appliesPersonalSessionFor: appliesPersonalSessionFor,
                                               additionalOwnSessions: additionalOwnSessions, selfChargingMembers: selfChargingMembers,
                                               selfChargingDropIns: selfChargingDropIns,
                                               reassignPayerTo: reassignPayerTo, recordedChoiceID: recordedChoiceID, db: db)
+            let counts = includesMatchingSessions ? matchingCredit(for: preview, in: live, snapshot: snapshot) : [:]
+            return (preview, counts)
         }
+    }
+
+    private func matchingCredit(for preview: GroupAttendancePreview, in session: GroupAttendanceSession,
+                                snapshot: LedgerSnapshot) -> [UUID: DayAttendanceCredit] {
+        guard snapshot.tracksPayments, let decision = preview.operation.decision, !decision.wasRecordedWithPaymentsOff else { return [:] }
+        let duration = session.appointment.time.duration
+        var counts: [UUID: DayAttendanceCredit] = [:]
+        for id in decision.attendeeIDs where decision.attendeePayments[id] != .noCharge {
+            let count = snapshot.matchingPersonalSessions(for: id, duration: duration, headcount: 1, excluding: session.id)
+            counts[id] = DayAttendanceCredit(quarterUnits: 4 * count, headcount: 1)
+        }
+        if let payer = decision.payerID ?? preview.operation.soloHostID {
+            if decision.billedHeadcount > 0 {
+                let reserved = decision.attendeePayments.values.compactMap(\.purchaseID)
+                let count = snapshot.matchingPersonalSessions(for: payer, duration: duration,
+                    headcount: decision.billedHeadcount, excluding: session.id, reserving: reserved)
+                counts[payer] = DayAttendanceCredit(quarterUnits: 4 * count, headcount: decision.billedHeadcount)
+            } else {
+                counts.removeValue(forKey: payer)
+            }
+        }
+        return counts
     }
 
     public func saveGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,

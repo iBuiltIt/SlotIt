@@ -10,12 +10,45 @@ struct DayAttendanceVisit {
 
     var id: UUID { target.id }
 
+    var clientID: UUID {
+        switch target {
+        case .booking(let visit): visit.client.id
+        case .proposal(let visit): visit.slot.client.id
+        }
+    }
+
     var name: String {
         switch target {
         case .booking(let visit): visit.displayName
         case .proposal(let visit): visit.slot.displayName
         }
     }
+}
+
+struct DayVisitBalances: Sendable {
+    let sessions: [UUID: SessionBalance]
+    let packages: [UUID: [GroupPackage: Int]]
+
+    func remainingQuarterUnits(clientID: UUID?, group: GroupRoster?, ownerID: UUID?, duration: Int?) -> Int? {
+        if let group {
+            guard let ownerID, let duration, (1...1440).contains(duration) else { return nil }
+            return 4 * GroupPackage.remainingSessions(duration: duration, headcount: group.members.count,
+                                                      balances: packages[ownerID, default: [:]])
+        }
+        guard let clientID else { return nil }
+        let legacy = sessions[clientID].flatMap { $0.purchased > 0 ? $0.remainingQuarterUnits : nil }
+        guard let duration, let balances = packages[clientID] else { return legacy }
+        let eligible = balances.filter { $0.key.duration == duration }
+        guard !eligible.isEmpty else { return legacy }
+        return 4 * eligible.values.reduce(0, +) + max(0, legacy ?? 0)
+    }
+}
+
+private func dayMatchingCreditLabel(_ credit: DayAttendanceCredit) -> String {
+    let quantity = (Double(credit.quarterUnits) / 4).formatted()
+    let sessions = credit.quarterUnits == 4 ? "session" : "sessions"
+    let people = credit.headcount == 1 ? "1 person" : "\(credit.headcount) people"
+    return "\(quantity) matching \(sessions) available for \(people)"
 }
 
 @MainActor @Observable
@@ -54,6 +87,7 @@ final class DayAttendanceState {
     private var ownerID: UUID?
     private var tracksPayments = false
     private var waitingForNoShow = false
+    private var matchingCreditByClient: [UUID: DayAttendanceCredit] = [:]
 
     func close() {
         opened = nil
@@ -63,7 +97,6 @@ final class DayAttendanceState {
     private func resetEditor() {
         session = nil
         legacy = nil
-        legacyClearing = false
         draft = nil
         dropInPayers = []
         preview = nil
@@ -72,6 +105,7 @@ final class DayAttendanceState {
         ownerID = nil
         tracksPayments = false
         waitingForNoShow = false
+        matchingCreditByClient = [:]
     }
 
     func toggle(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, allowsAttendance: Bool = true) {
@@ -130,10 +164,18 @@ final class DayAttendanceState {
     private func loadDetails(store: PracticeStore) throws {
         profiles = try store.clientProfiles()
         tracksPayments = try store.tracksPayments()
+        if legacy != nil || showsPlainSolo { loadSoloCredit(store: store) }
         if let group = session?.appointment.group {
             ownerID = try store.clientGroups().first { $0.id == group.id }?.ownerID ??
                 store.disbandedClientGroups().first { $0.id == group.id }?.ownerID
         }
+    }
+
+    private func loadSoloCredit(store: PracticeStore) {
+        guard let opened else { return }
+        matchingCreditByClient = [:]
+        matchingCreditByClient[opened.clientID] = try? store.matchingDaySoloCredit(
+            clientID: opened.clientID, time: opened.time, visitID: opened.id)
     }
 
     func preparePanel(store: PracticeStore, now: Date) {
@@ -182,7 +224,6 @@ final class DayAttendanceState {
 
     func label(for visit: DayAttendanceVisit) -> String {
         if opened?.id == visit.id, preview != nil {
-            if clearing { return "Clear attendance" }
             return headcount == 0 ? "Record no-show" : "Save attendance"
         }
         if let count = count(for: visit) {
@@ -195,7 +236,7 @@ final class DayAttendanceState {
     func canPress(_ visit: DayAttendanceVisit, now: Date) -> Bool {
         guard AttendanceKind.attended.canRecord(for: visit.time, at: now) else { return false }
         guard opened?.id == visit.id else { return true }
-        return preview != nil && (clearing || headcount > 0 || AttendanceKind.noShow.canRecord(for: visit.time, at: now))
+        return preview != nil && (headcount > 0 || AttendanceKind.noShow.canRecord(for: visit.time, at: now))
     }
 
     private func count(for visit: DayAttendanceVisit) -> Int? {
@@ -211,10 +252,7 @@ final class DayAttendanceState {
     func refreshed() { savedCount = nil }
 
     var headcount: Int { legacy != nil ? (legacyPresent ? 1 : 0) : (draft?.attendees.count ?? 0) + (draft?.guestCount ?? 0) }
-    var clearing: Bool { draft?.clearing == true || legacyClearing }
-    private var legacyClearing = false
-    var recorded: Bool { legacy != nil || session?.review?.decision != nil }
-    var canAddDropIn: Bool { session != nil && !clearing }
+    var canAddDropIn: Bool { session != nil }
     var canAddGuest: Bool { (draft?.guestCount ?? 0) < GroupAttendanceDraft.maximumGuests }
     var additionalGuestCount: Int { draft?.additionalGuests ?? 0 }
 
@@ -254,6 +292,10 @@ final class DayAttendanceState {
         return profiles.map(\.client).filter { !existing.contains($0.id) && !$0.hasProfileConflict }.sorted { $0.name < $1.name }
     }
 
+    #if os(iOS)
+    var attendeeCatalog: PhoneAttendeeCatalog { PhoneAttendeeCatalog(profiles: profiles) }
+    #endif
+
     func name(_ id: UUID) -> String {
         profiles.first { $0.client.id == id }?.client.name ?? "Client"
     }
@@ -277,23 +319,20 @@ final class DayAttendanceState {
         recheck(store: store)
     }
 
-    func isPayer(_ id: UUID) -> Bool {
-        let decision: GroupAttendanceDecision?
-        if case .group(let preview) = preview { decision = preview.operation.decision }
-        else { decision = session?.review?.decision }
-        if let decision {
-            return decision.payerID == id || (decision.attendeePayments[id].map { $0 != .noCharge } ?? false) ||
-                (session?.appointment.group == nil && decision.billedHeadcount > 0 && session?.appointment.client.id == id)
-        }
-        if case .solo(_, let impact) = preview, let decision = impact?.proposed {
-            return session?.appointment.client.id == id && decision.packagePayment != nil
-        }
-        return tracksPayments && !recorded && ownerID == id
+    func matchingCredit(for person: Person) -> DayAttendanceCredit? {
+        guard tracksPayments, let id = person.clientID else { return nil }
+        if (legacy != nil || showsPlainSolo), !present(person) { return nil }
+        return matchingCreditByClient[id]
+    }
+
+    private var showsPlainSolo: Bool {
+        guard let session, let draft else { return false }
+        return GroupAttendanceDraft.isPlainSolo(draft, session: session)
     }
 
     func canChargeSelf(_ person: Person) -> Bool {
         guard let session, tracksPayments, session.review?.decision?.wasRecordedWithPaymentsOff != true,
-              let id = person.clientID, present(person), !clearing else { return false }
+              let id = person.clientID, present(person) else { return false }
         if let previous = session.review?.decision, previous.attendeeIDs.contains(id) {
             if previous.attendeePayments[id] == .noCharge { return false }
         } else if profiles.first(where: { $0.client.id == id })?.details.noCharge == true { return false }
@@ -326,12 +365,6 @@ final class DayAttendanceState {
         recheck(store: store)
     }
 
-    func setClearing(_ clearing: Bool, store: PracticeStore) {
-        legacyClearing = clearing
-        draft?.clearing = clearing
-        recheck(store: store)
-    }
-
     var smallerPackage: GroupPackage? {
         if case .group(let preview) = preview { return preview.smallerPackage }
         return nil
@@ -347,46 +380,6 @@ final class DayAttendanceState {
         recheck(store: store)
     }
 
-    var paymentLines: [String] {
-        switch preview {
-        case .solo(_, let impact): return impact.map { Self.soloPaymentLines($0) } ?? []
-        case .correction(let correction): return Self.soloPaymentLines(correction.impact)
-        case .group(let preview):
-            var lines: [String] = []
-            let previous = session?.review?.decision
-            let decision = preview.operation.decision
-            if let previous, previous.purchaseID != nil, previous.purchaseID != decision?.purchaseID {
-                lines.append(preview.previousOwnerName.map { "Returns 1 session to \($0)." } ?? "Returns 1 prepaid session.")
-            }
-            if let decision {
-                if let package = preview.selectedPackage {
-                    let verb = previous?.purchaseID == decision.purchaseID ? "Keeps" : "Uses"
-                    let payer = preview.selectedOwnerName.map { " from \($0)’s package" } ?? ""
-                    lines.append("\(verb) 1 \(dayAttendancePackage(package))\(payer).")
-                } else if decision.needsPayment {
-                    lines.append(preview.selectedOwnerName.map { "\($0) needs payment." } ?? "Needs payment.")
-                }
-                for id in decision.attendeePayments.keys.sorted(by: { name($0) < name($1) }) {
-                    switch decision.attendeePayments[id] {
-                    case .prepaid: lines.append("\(name(id)) · 1 personal session")
-                    case .needsPayment: lines.append("\(name(id)) · Needs payment")
-                    default: break
-                    }
-                }
-            }
-            return lines
-        case nil: return []
-        }
-    }
-
-    private static func soloPaymentLines(_ impact: AttendanceImpact) -> [String] {
-        if impact.proposed?.packagePayment == .needsPayment { return ["Needs payment."] }
-        let change = impact.balanceChangeInQuarterUnits
-        if change == 0 { return [] }
-        let amount = Double(abs(change)) / 4
-        return [change > 0 ? "Returns \(amount.formatted()) session credit." : "Uses \(amount.formatted()) session credit."]
-    }
-
     private func recheck(store: PracticeStore) {
         preview = nil
         requestID = UUID()
@@ -396,13 +389,12 @@ final class DayAttendanceState {
         do {
             if let legacy, case .booking(let visit) = opened.target {
                 let kind: AttendanceKind = legacyPresent ? .attended : .noShow
-                guard legacyClearing || kind != legacy.decision?.kind else { return }
-                let replacement = legacyClearing ? nil : AttendanceInput(kind)
-                guard let correction = try store.previewAttendanceCorrections(for: visit, replacements: [replacement]).first,
+                guard kind != legacy.decision?.kind else { return }
+                guard let correction = try store.previewAttendanceCorrections(for: visit, replacements: [AttendanceInput(kind)]).first,
                       correction.outcomeHeads == legacy.headIDs else { throw AttendanceError.outcomeChanged }
                 preview = .correction(correction)
             } else if let session, let draft {
-                if GroupAttendanceDraft.isPlainSolo(draft, session: session) {
+                if showsPlainSolo {
                     let input = AttendanceInput(draft.attendees.isEmpty ? .noShow : .attended)
                     let impact: AttendanceImpact?
                     switch opened.target {
@@ -410,14 +402,15 @@ final class DayAttendanceState {
                     case .proposal: impact = nil
                     }
                     preview = .solo(input, impact)
+                    if tracksPayments { loadSoloCredit(store: store) }
                 } else {
+                    matchingCreditByClient = [:]
                     let selection = draft.selection(for: session)
-                    preview = .group(try store.previewGroupAttendance(selection.attendees, guestCount: selection.guests,
+                    let result = try store.previewDayGroupAttendance(selection.attendees, guestCount: selection.guests,
                         useSmallerPackage: selection.smallerPackage, selfChargingMembers: selection.personalMembers,
-                        selfChargingDropIns: selection.attendees.map { dropInPayers.intersection($0) }, in: session))
-                    if let prior = session.review?.decision, case .group(let group) = preview, group.operation.decision == prior {
-                        preview = nil
-                    }
+                        selfChargingDropIns: selection.attendees.map { dropInPayers.intersection($0) }, in: session)
+                    matchingCreditByClient = result.matchingCredit
+                    if result.preview.operation.decision != session.review?.decision { preview = .group(result.preview) }
                 }
             }
         } catch {
@@ -455,14 +448,13 @@ final class DayAttendanceState {
                 guard let session else { throw AttendanceError.outcomeChanged }
                 switch try store.saveGroupAttendance(group, in: session, id: requestID) {
                 case .recorded(let review): result = .group(session, review)
-                case .review(let updated):
-                    self.preview = .group(updated)
-                    requestID = UUID()
-                    message = "The session charge changed. Check the details and save again."
+                case .review:
+                    recheck(store: store)
+                    if self.preview != nil { message = "The session charge changed. Check the counts and save again." }
                     return
                 }
             }
-            savedCount = clearing ? nil : (visit.id, headcount)
+            savedCount = (visit.id, headcount)
             close()
             onSave(result)
         } catch {
@@ -538,22 +530,20 @@ struct DayAttendancePanel: View {
     var allowsAttendance = true
     #if os(macOS)
     var macPractice: CalendarPractice?
-    @State private var showsAttendeePicker = false
     #endif
+    @State private var showsAttendeePicker = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if canShowAttendance {
-                if !state.clearing {
-                    ForEach(state.people) { person in
-                        attendee(person)
-                    }
-                    if state.additionalGuestCount > 0 {
-                        HStack {
-                            Text(state.additionalGuestCount == 1 ? "1 guest" : "\(state.additionalGuestCount) guests")
-                            Spacer()
-                            Button("Remove Guest") { state.removeGuest(store: store) }.buttonStyle(.borderless)
-                        }
+                ForEach(state.people) { person in
+                    attendee(person)
+                }
+                if state.additionalGuestCount > 0 {
+                    HStack {
+                        Text(state.additionalGuestCount == 1 ? "1 guest" : "\(state.additionalGuestCount) guests")
+                        Spacer()
+                        Button("Remove Guest") { state.removeGuest(store: store) }.buttonStyle(.borderless)
                     }
                 }
                 attendanceDetails
@@ -561,12 +551,8 @@ struct DayAttendancePanel: View {
             visitActions
             #if os(macOS)
             if showsAttendeePicker, canShowAttendance, state.canAddDropIn, let macPractice {
-                DropInPicker(practice: macPractice, clients: state.dropInCandidates, allowsGuest: state.canAddGuest) { person in
-                    switch person {
-                    case .client(let id): state.addDropIn(id, store: store)
-                    case .guest: state.addDropIn(nil, store: store)
-                    }
-                }
+                DropInPicker(practice: macPractice, clients: state.dropInCandidates, allowsGuest: state.canAddGuest,
+                             select: addAttendee)
                 .frame(maxWidth: 320)
             }
             #endif
@@ -579,65 +565,95 @@ struct DayAttendancePanel: View {
         .onChange(of: AttendanceKind.noShow.canRecord(for: visit.time, at: now)) { _, canRecord in
             if canRecord, canShowAttendance { state.refreshEligibility(store: store) }
         }
+        #if os(iOS)
+        .sheet(isPresented: $showsAttendeePicker) {
+            if canShowAttendance && state.canAddDropIn {
+                PhoneDropInPicker(catalog: state.attendeeCatalog, candidates: state.dropInCandidates,
+                                  title: "Attendees", allowsGuest: state.canAddGuest, onChoose: addAttendee)
+            }
+        }
+        #endif
     }
 
     private var canShowAttendance: Bool {
         allowsAttendance && AttendanceKind.attended.canRecord(for: visit.time, at: now)
     }
 
+    private func addAttendee(_ person: DropInPerson) {
+        guard canShowAttendance, state.canAddDropIn else { return }
+        switch person {
+        case .client(let id): state.addDropIn(id, store: store)
+        case .guest: state.addDropIn(nil, store: store)
+        }
+    }
+
     private func attendee(_ person: DayAttendanceState.Person) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 8) {
-                Toggle(isOn: Binding(get: { state.present(person) }, set: { state.setPresent($0, for: person, store: store) })) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 4) {
-                            Text(person.name).fixedSize(horizontal: false, vertical: true)
-                            if let id = person.clientID, state.isPayer(id) {
-                                Image(systemName: "dollarsign").accessibilityLabel("Pays with their sessions")
-                            }
-                        }
-                        if person.groupOwner { Text("Group owner").font(.caption).foregroundStyle(.secondary) }
-                        if person.dropIn { Text("Drop-in").font(.caption).foregroundStyle(.secondary) }
-                        if person.away { Text("Planned away").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-                #if os(macOS)
-                .toggleStyle(.checkbox)
-                #else
-                .toggleStyle(DayAttendanceCheckbox())
-                #endif
-                .accessibilityIdentifier(person.clientID.map { "day.attending.\($0.uuidString)" } ?? "day.attending.guest")
-                if let id = person.clientID, let openClient {
-                    Button("View") { openClient(id) }
-                        .buttonStyle(.borderless)
-                        #if os(iOS)
-                        .frame(minWidth: 44, minHeight: 44)
-                        #endif
-                        .accessibilityLabel("View \(person.name)")
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Toggle(isOn: Binding(get: { state.present(person) }, set: { state.setPresent($0, for: person, store: store) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(person.name).fixedSize(horizontal: false, vertical: true)
+                    if person.groupOwner { Text("Group owner").font(.caption).foregroundStyle(.secondary) }
+                    if person.dropIn { Text("Drop-in").font(.caption).foregroundStyle(.secondary) }
+                    if person.away { Text("Planned away").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            if state.canChargeSelf(person) {
-                Toggle("Charge Self", isOn: Binding(get: { state.selfPays(person) },
-                    set: { state.setSelfPays($0, person: person, store: store) }))
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #else
-                    .toggleStyle(DayAttendanceCheckbox())
+            .toggleStyle(DayAttendanceCheckbox(fillsWidth: false))
+            .accessibilityIdentifier(person.clientID.map { "day.attending.\($0.uuidString)" } ?? "day.attending.guest")
+            if let id = person.clientID {
+                if state.canChargeSelf(person) {
+                    payerButton(for: person, id: id)
+                } else if let matching = state.matchingCredit(for: person) {
+                    payerMark("$", matching: matching)
+                        .accessibilityLabel(dayMatchingCreditLabel(matching))
+                }
+            }
+            #if os(iOS)
+            Spacer(minLength: 0)
+            #endif
+            if let id = person.clientID, let openClient {
+                Button("View") { openClient(id) }
+                    .buttonStyle(.borderless)
+                    #if os(iOS)
+                    .frame(minWidth: 44, minHeight: 44)
                     #endif
-                    .accessibilityLabel("Charge Self for \(person.name)")
-                    .accessibilityIdentifier("day.charge-self.\(person.clientID?.uuidString ?? "")")
+                    .accessibilityLabel("View \(person.name)")
             }
         }
     }
 
-    @ViewBuilder private var attendanceDetails: some View {
-        #if os(iOS)
-        if state.recorded {
-            Toggle("Clear recorded attendance", isOn: Binding(get: { state.clearing },
-                set: { state.setClearing($0, store: store) }))
-                .toggleStyle(DayAttendanceCheckbox())
+    private func payerButton(for person: DayAttendanceState.Person, id: UUID) -> some View {
+        let selfPays = state.selfPays(person)
+        let matching = state.matchingCredit(for: person)
+        let label = "Charge Self for \(person.name)"
+        return Button {
+            state.setSelfPays(!selfPays, person: person, store: store)
+        } label: {
+            payerMark(selfPays ? "$" : "$!", matching: matching)
+                .foregroundStyle(Color.accentColor)
+                #if os(iOS)
+                .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                #endif
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(matching.map { "\(label), \(dayMatchingCreditLabel($0))" } ?? label)
+        .accessibilityValue(selfPays ? "Uses own sessions" : "Uses visit payer")
+        .accessibilityIdentifier("day.charge-self.\(id.uuidString)")
+        #if os(macOS)
+        .help(selfPays ? "Use the visit payer for \(person.name)" : "Charge \(person.name) separately")
         #endif
+    }
+
+    private func payerMark(_ mark: String, matching: DayAttendanceCredit?) -> Text {
+        let icon = Text(mark).fontWeight(.semibold)
+        guard let matching else { return icon }
+        let quantity = (Double(matching.quarterUnits) / 4).formatted()
+        let count = Text("\(quantity)×\(matching.headcount.formatted())")
+            .monospacedDigit().foregroundStyle(Color.secondary)
+        return Text("\(icon) · \(count)")
+    }
+
+    @ViewBuilder private var attendanceDetails: some View {
         if let smaller = state.smallerPackage {
             Toggle("Use 1 \(dayAttendancePackage(smaller)) and record overage", isOn: Binding(get: { state.usesSmallerPackage },
                 set: { state.setUsesSmallerPackage($0, store: store) }))
@@ -649,15 +665,6 @@ struct DayAttendancePanel: View {
         }
         if let message = state.message {
             Text(message).font(.callout).foregroundStyle(.secondary)
-        } else {
-            ForEach(Array(state.paymentLines.enumerated()), id: \.offset) { _, line in
-                Text(line).font(.callout).foregroundStyle(.secondary)
-            }
-            if state.canPress(visit, now: now) {
-                Label(state.label(for: visit), systemImage: state.icon(for: visit))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
@@ -671,43 +678,40 @@ struct DayAttendancePanel: View {
 
     @ViewBuilder private var actions: some View {
         if let editVisit { Button("Edit Visit…", action: editVisit) }
-        #if os(macOS)
         if canShowAttendance && state.canAddDropIn {
             Button("Attendees") { showsAttendeePicker.toggle() }
+                #if os(macOS)
                 .accessibilityHint(showsAttendeePicker ? "Closes the attendee picker" : "Opens the attendee picker")
+                #else
+                .accessibilityIdentifier("day.attendees")
+                #endif
         } else if let plannedAttendees {
             Button("Attendees…", action: plannedAttendees)
+                #if os(iOS)
+                .accessibilityIdentifier("day.attendees")
+                #endif
         }
-        #else
-        if state.canAddDropIn {
-            Menu("Add Drop-in…") {
-                Button("Guest") { state.addDropIn(nil, store: store) }
-                ForEach(state.dropInCandidates) { client in
-                    Button(client.name) { state.addDropIn(client.id, store: store) }
-                }
-            }
-            .accessibilityIdentifier("day.add-attendance-drop-in")
-        }
-        if let plannedAttendees { Button("Planned Attendees…", action: plannedAttendees) }
-        #endif
         if let editNote { Button("Visit Note…", action: editNote) }
     }
 }
 
-#if os(iOS)
 private struct DayAttendanceCheckbox: ToggleStyle {
+    var fillsWidth = true
+
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
         } label: {
-            HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
                     .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
                     .accessibilityHidden(true)
                 configuration.label
-                Spacer(minLength: 0)
+                if fillsWidth { Spacer(minLength: 0) }
             }
+            #if os(iOS)
             .frame(minHeight: 44)
+            #endif
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -715,4 +719,3 @@ private struct DayAttendanceCheckbox: ToggleStyle {
         .accessibilityValue(configuration.isOn ? "Checked" : "Unchecked")
     }
 }
-#endif

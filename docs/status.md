@@ -4,17 +4,31 @@ Updated 2026-12-09.
 
 ## Current focus
 
-- The owner approved the Mac Day follow-up. The panel has one **Attendees**
-  action and uses its checkboxes and the circle for attendance corrections.
-  Visit details open even when attendance is unavailable. Avery’s affected
-  toy visit reopened as its saved no-show after the fix. The Mac walkthrough
-  checked a self-paying drop-in, a partial correction, a no-show, planning
-  tomorrow’s roster, and opening notes on a paused visit. Six shared tests
-  passed, including recovery after clearing drop-in attendance and keeping
-  review for a competing later outcome. Opening Avery’s card at the bottom
-  of Day scrolled the card and panel into view, including when the
-  **Attendees** picker expanded. The Mac verification app is ready for
-  owner feedback.
+- Day shows matching session counts beside the payer controls. On Mac and
+  signed SlotIt Test on iPhone 13, Avery showed `7×1` with Avery checked
+  and `0×2` after checking Robin in the same group. On iPhone, **View**
+  now opens the chosen client after viewing another profile. The signed
+  walkthrough opened Robin, returned to Day, opened Sam from Sam’s visit,
+  and went back to that visit. The shared payer correction and iPhone
+  Day group UI checks passed with the headcount and profile changes.
+  iPhone also shows the scheduled balance on the card and keeps the History
+  scroll without highlighting the row. The History UI check passed in
+  Simulator, and Sam’s 3 p.m. Needs Attention entry scrolled back to the
+  open Day visit without highlighting in the signed build. The card count
+  wraps for some longer time ranges on iPhone 13.
+- Day on both platforms has one **Attendees** action and uses its checkboxes
+  and the circle for corrections. Visit details open when attendance is
+  unavailable. The `$!` and `$` payer toggle and the attendance checkbox
+  align with the attendee’s name. Both states were checked on Mac and in
+  SlotIt Test on iPhone 13. The iPhone group UI test also checked alignment
+  and that the payer choice survived saving and reopening.
+  The Mac walkthrough checked no-show recovery, notes on a paused visit,
+  and scrolling when the panel opens or grows. Six shared tests covered
+  recovery after clearing drop-in attendance and review for competing
+  outcomes. In signed SlotIt Test on iPhone 13, a visit near the bottom
+  scrolled into view, a group panel stayed visible when a drop-in was added,
+  and the circle saved the partial roster and payer. **Attendees** on a
+  future visit opened its roster without recording attendance.
 
 ## Approved work
 

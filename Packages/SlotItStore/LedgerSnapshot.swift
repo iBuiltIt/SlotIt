@@ -506,6 +506,17 @@ struct LedgerSnapshot {
         }
     }
 
+    func matchingPersonalSessions(for clientID: UUID, duration: Int, headcount: Int,
+                                  excluding appointmentID: UUID, reserving reservedPurchases: [UUID] = []) -> Int {
+        let purchases = soloPurchases[clientID, default: []].filter {
+            $0.purchase.package.duration == duration && $0.purchase.package.people >= headcount
+        }
+        return purchases.reduce(0) { count, record in
+            let remaining = remainingSoloSessions(in: record, excluding: appointmentID)
+            return count + max(0, remaining - reservedPurchases.count { $0 == record.id })
+        }
+    }
+
     func payments(on date: String? = nil) -> [BillingCurrency: Int] {
         var amounts: [BillingCurrency: Int] = [:]
         for record in groupPurchases + soloPurchases.values.flatMap({ $0 }) where (date == nil || record.purchase.date == date) && !record.isMovedCredit {

@@ -2054,7 +2054,7 @@ func settlingGroupPaymentBeforeTheScheduledEnd(usesSmallerPackage: Bool) throws 
     let host = try store.addClient(name: "Robin Example")
     let dropIn = try store.addClient(name: "Meghan Example")
     let time = try practice.time("2026-11-30")
-    for (client, package) in [(host, pair), (dropIn, solo)] {
+    for (client, package) in [(host, pair), (host, solo), (dropIn, solo)] {
         let quote = try #require(try store.groupPurchaseOffer(for: client.id).quote(package, sessions: 1, date: time.civilDate))
         try store.recordGroupPurchase(quote, for: client.id)
     }
@@ -2065,7 +2065,13 @@ func settlingGroupPaymentBeforeTheScheduledEnd(usesSmallerPackage: Bool) throws 
 
     let attendees: Set<UUID> = [host.id, dropIn.id]
     let session = try store.groupAttendanceSession(for: booking)
-    let hostPays = try store.previewGroupAttendance(attendees, selfChargingDropIns: [], in: session)
+    let hostDraft = try store.previewDayGroupAttendance(attendees, guestCount: 0, useSmallerPackage: nil,
+        selfChargingMembers: nil, selfChargingDropIns: [], in: session)
+    #expect(hostDraft.matchingCredit[host.id]?.quarterUnits == 4)
+    #expect(hostDraft.matchingCredit[host.id]?.headcount == 2)
+    #expect(hostDraft.matchingCredit[dropIn.id]?.quarterUnits == 4)
+    #expect(hostDraft.matchingCredit[dropIn.id]?.headcount == 1)
+    let hostPays = hostDraft.preview
     #expect(hostPays.operation.decision?.attendeePayments.isEmpty == true)
     let initialID = UUID()
     let saved = try store.saveGroupAttendance(hostPays, in: session, id: initialID)
@@ -2074,10 +2080,19 @@ func settlingGroupPaymentBeforeTheScheduledEnd(usesSmallerPackage: Bool) throws 
     #expect(try store.soloPackages(clientID: dropIn.id).balances[solo] == 1)
 
     let recorded = try store.groupAttendanceSession(for: booking)
-    let selfPay = try store.previewGroupAttendance(attendees, selfChargingDropIns: [dropIn.id], in: recorded)
+    let correction = try store.previewDayGroupAttendance(attendees, guestCount: 0, useSmallerPackage: nil,
+        selfChargingMembers: nil, selfChargingDropIns: [dropIn.id], in: recorded)
+    #expect(correction.matchingCredit[host.id]?.quarterUnits == 8)
+    #expect(correction.matchingCredit[host.id]?.headcount == 1)
+    #expect(correction.matchingCredit[dropIn.id] == hostDraft.matchingCredit[dropIn.id])
+    let selfPay = correction.preview
     #expect(selfPay.operation.decision?.attendeePayments[dropIn.id]?.purchaseID != nil)
     _ = try store.saveGroupAttendance(selfPay, in: recorded)
-    #expect(try store.groupAttendanceSession(for: booking).scheduledDropIns == [guest])
+    let corrected = try store.groupAttendanceSession(for: booking)
+    #expect(corrected.scheduledDropIns == [guest])
+    let reopened = try store.previewDayGroupAttendance(attendees, guestCount: 0, useSmallerPackage: nil,
+        selfChargingMembers: nil, selfChargingDropIns: [dropIn.id], in: corrected)
+    #expect(reopened.matchingCredit == correction.matchingCredit)
     #expect(try store.soloPackages(clientID: dropIn.id).balances[solo] == 0)
     #expect(try store.groupAttendanceReviews()[booking.id]?.decision?.attendeeIDs == attendees)
 }

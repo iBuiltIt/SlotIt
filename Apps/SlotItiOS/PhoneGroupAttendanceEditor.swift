@@ -8,6 +8,7 @@ struct PhoneGroupAttendanceEditor: View {
     let target: PlannedAttendeesTarget
     var startWithDropIn = false
     var onReviewRoster: (() -> Void)?
+    var allowsClearingAttendance = true
     var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
@@ -123,7 +124,9 @@ struct PhoneGroupAttendanceEditor: View {
             if let context, let draft {
                 recordedChoices(context)
                 if !reviewingPayment {
-                    if context.isCorrection && !context.session.requiresClearingOverlappingBooking { correctionSection }
+                    if allowsClearingAttendance && context.isCorrection && !context.session.requiresClearingOverlappingBooking {
+                        correctionSection
+                    }
                     if !draft.clearing {
                         regularsSection(context, draft: draft)
                         dropInsSection(context, draft: draft)

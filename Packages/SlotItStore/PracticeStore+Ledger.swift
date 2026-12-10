@@ -80,6 +80,23 @@ extension PracticeStore {
         }
     }
 
+    /// Available credit for recording or correcting this solo visit, in quarter-session units.
+    public func matchingDaySoloCredit(clientID: UUID, time: AppointmentTime, visitID: UUID) throws -> DayAttendanceCredit? {
+        try db.read { db in
+            let snapshot = try ledgerSnapshot(db)
+            let outcome = snapshot.outcomes[visitID]
+            let decision = outcome?.decision
+            let noCharge = decision?.noCharge ?? snapshot.noChargeClientIDs.contains(clientID)
+            guard snapshot.tracksPayments, !noCharge, !snapshot.conflictedProfileIDs.contains(clientID) else { return nil }
+            let guest = try snapshot.visitGuest(visitID)
+            let people = outcome.flatMap { snapshot.requiredSoloPeople(for: $0) } ?? (guest.attending ? 2 : 1)
+            let packaged = snapshot.matchingPersonalSessions(for: clientID, duration: time.duration,
+                                                              headcount: people, excluding: visitID)
+            let legacy = snapshot.balance(for: clientID).remainingQuarterUnits + (decision?.legacyQuarterUnits ?? 0)
+            return DayAttendanceCredit(quarterUnits: 4 * packaged + max(0, legacy), headcount: people)
+        }
+    }
+
     public func hasBillingHistory(for clientID: UUID) throws -> Bool {
         try sessionLog(for: clientID, includingCharges: true).contains { entry in
             switch entry.activity {

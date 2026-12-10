@@ -8,6 +8,7 @@ struct PhoneSoloAttendanceEditor: View {
     let appointment: Appointment
     var trialAccess: SoloAttendanceTrialAccess? = nil
     var allowsOrdinaryNoShow = false
+    var allowsClearingAttendance = true
     var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
@@ -39,13 +40,13 @@ struct PhoneSoloAttendanceEditor: View {
         let allowsNoShowCharge: Bool
         let trialChoices: [Outcome]?
 
-        var choices: [Outcome] {
+        func choices(allowsClearingAttendance: Bool) -> [Outcome] {
             if let trialChoices { return trialChoices }
             if review.hasActiveCancellation { return [.clear] }
             return switch review.decision?.kind {
             case nil: [.attended, .noShow]
-            case .attended: [.clear]
-            case .noShow: [.attended, .clear]
+            case .attended: allowsClearingAttendance ? [.clear] : [.noShow]
+            case .noShow: allowsClearingAttendance ? [.attended, .clear] : [.attended]
             default: []
             }
         }
@@ -81,7 +82,8 @@ struct PhoneSoloAttendanceEditor: View {
     }
 
     private var choices: [Outcome] {
-        session?.choices.filter { $0 != .noShow || AttendanceKind.noShow.canRecord(for: appointment.time, at: practice.now) } ?? []
+        session?.choices(allowsClearingAttendance: allowsClearingAttendance)
+            .filter { $0 != .noShow || AttendanceKind.noShow.canRecord(for: appointment.time, at: practice.now) } ?? []
     }
 
     var body: some View {
@@ -152,7 +154,7 @@ struct PhoneSoloAttendanceEditor: View {
             ))
             .foregroundStyle(.secondary)
         }
-        if let session, !session.choices.isEmpty {
+        if let session, !choices.isEmpty {
             outcomeSection(session)
         } else if error == nil {
             ProgressView("Opening attendance")

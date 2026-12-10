@@ -125,6 +125,7 @@ struct PhoneClientsView: View {
                 case .profile(let id):
                     if let profile = profiles?.first(where: { $0.client.id == id }) {
                         details(profile)
+                            .id(id)
                     } else if profiles == nil && !loadFailed {
                         ProgressView("Loading client")
                             .phoneWorkspaceMenu()

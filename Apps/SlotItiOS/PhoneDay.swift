@@ -7,6 +7,8 @@ struct PhoneDay: Sendable {
     let clients: [Client]
     let groups: [ClientGroup]
     let groupOwners: [UUID: UUID]
+    let balances: DayVisitBalances?
+    let noChargeClientIDs: Set<UUID>
     let clientWebLinks: [UUID: [ClientReference]]
     let entries: [Entry]
     let pausedBookingIDs: Set<UUID>
@@ -107,7 +109,12 @@ struct PhoneDay: Sendable {
         })
         let attendeePlans = includesVisitDetails ? try? store.dayAttendeePlans() : nil
         let attendance = includesVisitDetails ? try? store.attendanceSnapshot() : nil
+        let balances: DayVisitBalances? = if includesVisitDetails, (try? store.tracksPayments()) == true,
+                                          let snapshot = try? store.balanceSnapshot() {
+            DayVisitBalances(sessions: snapshot.sessions, packages: snapshot.packages)
+        } else { nil }
         return Self(date: day.start, clients: clients, groups: groups, groupOwners: groupOwners,
+                    balances: balances, noChargeClientIDs: Set(profiles.filter { $0.details.noCharge == true }.map(\.client.id)),
                     clientWebLinks: clientWebLinks, entries: entries,
                     pausedBookingIDs: pausedBookingIDs, repeatingBookingIDs: try store.repeatingBookingIDs(for: states),
                     trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,

@@ -97,7 +97,7 @@ struct PhonePlannedAttendeesEditor: View {
     }
 
     private var canEdit: Bool { health == .current && !validating }
-    private let title = "Planned Attendees"
+    private let title = "Attendees"
     private var showsTitleInForm: Bool { textSize.isAccessibilitySize }
 
     private var visitEditor: some View {
@@ -553,6 +553,7 @@ struct PhoneDropInPicker: View {
     let catalog: PhoneAttendeeCatalog
     let candidates: [Client]
     let title: String
+    var allowsGuest = true
     let onChoose: (DropInPerson) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -564,7 +565,7 @@ struct PhoneDropInPicker: View {
         let matches = candidates.filter {
             query.isEmpty || $0.matchesName(query) || identities[$0.id]?.localizedStandardContains(query) == true
         }
-        let includesGuest = query.isEmpty || "Guest".localizedStandardContains(query)
+        let includesGuest = allowsGuest && (query.isEmpty || "Guest".localizedStandardContains(query))
         NavigationStack {
             List {
                 if includesGuest {
