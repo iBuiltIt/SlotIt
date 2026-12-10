@@ -449,12 +449,17 @@ struct DayView: View {
                 }
             } else if let day = currentDay {
                 let entries = displayedEntries(day)
+                let birthdays = birthdayPlacement(for: day, entries: entries)
+                if !birthdays.unscheduled.isEmpty {
+                    BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
+                        .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
+                }
                 if entries.isEmpty {
                     Text(emptyScheduleMessage(day))
                         .foregroundStyle(.secondary)
                 }
                 ForEach(entries) { entry in
-                    row(entry, scroll: scroll)
+                    row(entry, birthdays: birthdays, scroll: scroll)
                         .id(entry.id)
                         .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
                 }
@@ -474,8 +479,29 @@ struct DayView: View {
         #endif
     }
 
+    private func birthdayPlacement(for day: PhoneDay, entries: [PhoneDay.Entry]) -> ClientBirthday.Placement {
+        guard practice.calendar.isDate(day.date, inSameDayAs: practice.now) else { return .none }
+        let people = ClientBirthday.matching(on: AppointmentTime.dayKey(day.date, in: practice.calendar),
+                                             candidates: day.birthdayCandidates, included: visibleClientIDs)
+        let visits = entries.compactMap { entry -> ClientBirthday.Visit? in
+            switch entry.kind {
+            case .booked(let appointment, _):
+                let roster = PhoneAttendeeRosterState.day(day.attendeePlans, lastSeen: lastAttendeePlans, for: appointment.id)
+                return .init(id: appointment.id, participantIDs: ClientBirthday.sessionIDs(appointment.participantIDs, dropIns: roster.dropIns))
+            case .standing(let visit, _):
+                let roster = PhoneAttendeeRosterState.day(day.attendeePlans, lastSeen: lastAttendeePlans, for: visit.id)
+                return .init(id: visit.id, participantIDs: ClientBirthday.sessionIDs(visit.slot.participantIDs, dropIns: roster.dropIns))
+            case .hold(let state, _):
+                return .init(id: state.id, participantIDs: state.participantIDs)
+            case .available, .blackout:
+                return nil
+            }
+        }
+        return .place(people, on: visits)
+    }
+
     @ViewBuilder
-    private func row(_ entry: PhoneDay.Entry, scroll: ScrollViewProxy) -> some View {
+    private func row(_ entry: PhoneDay.Entry, birthdays: ClientBirthday.Placement, scroll: ScrollViewProxy) -> some View {
         switch entry.kind {
         case .available(let time):
             let range = timeLabel(entry.interval)
@@ -542,6 +568,7 @@ struct DayView: View {
                                      time: booking.time, note: currentDay?.notes.current[booking.id]) : nil,
                      visitID: booking.id, clientID: booking.client.id, roster: roster, group: booking.group, isPaused: paused,
                      isRepeating: repeating, isLocked: locked, paymentDue: hasPaymentDue,
+                     birthday: birthdays.phrase(for: booking.id),
                      visit: visit, allowsAttendance: allowsAttendance, scroll: scroll,
                      editVisit: writesEnabled && state?.canEdit == true && !hasOverlap &&
                         (paused || !locked || repeating || booking.time.start > practice.now) ? {
@@ -622,6 +649,7 @@ struct DayView: View {
                      noteRequest: request, visitID: visit.id, clientID: visit.slot.client.id,
                      roster: roster, group: visit.slot.group?.roster,
                      showsActions: showsPracticeActions, isPaused: paused, isRepeating: true,
+                     birthday: birthdays.phrase(for: visit.id),
                      visit: details, allowsAttendance: allowsAttendance, scroll: scroll,
                      editVisit: writesEnabled && showsPracticeActions ? {
                          scheduleSheet = ScheduleSheet(kind: .edit(.visit(target, resolvingBlackout: paused)))
@@ -650,7 +678,8 @@ struct DayView: View {
             HStack(spacing: 0) {
                 Button { visitSheet = VisitSheet(kind: .bookingConflict(state.id)) } label: {
                     trailingRow {
-                        entryLabel(name, time: entry.interval, status: "Time held for review")
+                        entryLabel(name, time: entry.interval, status: "Time held for review",
+                                   birthday: birthdays.phrase(for: state.id))
                     } action: {
                         PhoneRowActionIcon(systemName: "exclamationmark.circle").accessibilityHidden(true)
                     }
@@ -763,6 +792,7 @@ struct DayView: View {
                                         roster: PhoneAttendeeRosterState,
                                         group: GroupRoster?, showsActions: Bool = true, isPaused: Bool = false,
                                         isRepeating: Bool, isLocked: Bool = false, paymentDue: Bool = false,
+                                        birthday: String? = nil,
                                         visit: DayAttendanceVisit?, allowsAttendance: Bool, scroll: ScrollViewProxy,
                                         editVisit: (() -> Void)?, correctRoster: (() -> Void)? = nil,
                                         planVisit: (() -> Void)?, reviews: [VisitReview],
@@ -784,7 +814,8 @@ struct DayView: View {
             VStack(alignment: .leading, spacing: 2) {
                 entryLabel(name, time: entry.interval, status: status.isEmpty ? nil : status.joined(separator: " · "),
                            isPaused: isPaused, isRepeating: isRepeating, isLocked: isLocked,
-                           attendedCount: attendedCount, paymentDue: paymentDue, showsAttendanceMark: !allowsAttendance,
+                           attendedCount: attendedCount, paymentDue: paymentDue, birthday: birthday,
+                           showsAttendanceMark: !allowsAttendance,
                            remainingCredit: remaining, singleLine: stackIcons)
                 if showsPracticeActions {
                     let clientNames = Dictionary(uniqueKeysWithValues: (currentDay?.clients ?? []).map { ($0.id, $0.name) })
@@ -1138,12 +1169,14 @@ struct DayView: View {
 
     private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil,
                             isPaused: Bool = false, isRepeating: Bool = false, isLocked: Bool = false,
-                            attendedCount: Int = 0, paymentDue: Bool = false, titleIcon: String? = nil,
+                            attendedCount: Int = 0, paymentDue: Bool = false, birthday: String? = nil,
+                            titleIcon: String? = nil,
                             showsAttendanceMark: Bool = true, remainingCredit: Int? = nil, singleLine: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isRepeating { PhoneCalendarRepeatIcon() }
                 if let titleIcon { Image(systemName: titleIcon).accessibilityHidden(true) }
+                if let birthday { BirthdaySymbol(phrase: birthday).font(.caption) }
                 entryTitle(name, isLocked: isLocked, attendedCount: attendedCount, paymentDue: paymentDue,
                            showsAttendanceMark: showsAttendanceMark)
             }

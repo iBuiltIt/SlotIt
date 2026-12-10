@@ -111,3 +111,39 @@ struct HistoryChargeDetails: View, Identifiable {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+enum BirthdayMark {
+    static let symbol = "gift"
+    static let tint = Color(red: 0.55, green: 0.32, blue: 0.78)
+}
+
+struct BirthdaySymbol: View {
+    let phrase: String
+    var announces = true
+
+    var body: some View {
+        Image(systemName: BirthdayMark.symbol)
+            .foregroundStyle(BirthdayMark.tint)
+            .accessibilityLabel(phrase)
+            .accessibilityHidden(!announces)
+            #if os(macOS)
+            .help(phrase)
+            #endif
+    }
+}
+
+struct BirthdayBanner: View {
+    let phrase: String
+
+    var body: some View {
+        Label(phrase, systemImage: BirthdayMark.symbol)
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(BirthdayMark.tint)
+            .lineLimit(2)
+            .accessibilityLabel(phrase)
+            .accessibilityIdentifier("birthday.banner")
+            #if os(macOS)
+            .help(phrase)
+            #endif
+    }
+}

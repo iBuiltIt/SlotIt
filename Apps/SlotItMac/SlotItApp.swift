@@ -1037,6 +1037,7 @@ final class CalendarPractice {
     private(set) var clients: [Client]
     private var clientIdentityDetails: [UUID: String]
     private(set) var clientReferences: [UUID: [ClientReference]]
+    private(set) var clientBirthdays: [UUID: String]
     private(set) var appointments: [Appointment]
     private(set) var standingSlots: [StandingSlot]
     private(set) var trainerBlocks: [TrainerBlock]
@@ -1113,6 +1114,9 @@ final class CalendarPractice {
         clients = profiles.map(\.client)
         clientIdentityDetails = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, Self.identityDetail(for: $0)) })
         clientReferences = Dictionary(uniqueKeysWithValues: profiles.map { ($0.client.id, $0.details.references) })
+        clientBirthdays = Dictionary(uniqueKeysWithValues: profiles.compactMap { profile in
+            profile.details.birthday.map { (profile.client.id, $0) }
+        })
         noChargeClientIDs = Set(profiles.filter { $0.details.noCharge == true }.map(\.client.id))
         appointments = snapshot.appointments
         standingSlots = snapshot.standingSlots
@@ -1474,6 +1478,8 @@ final class CalendarPractice {
         else { noChargeClientIDs.remove(client.id) }
         clientProfileRevisions[client.id] = profile.revisionID
         clientReferences[client.id] = profile.details.references
+        if let birthday = profile.details.birthday { clientBirthdays[client.id] = birthday }
+        else { clientBirthdays.removeValue(forKey: client.id) }
         clientIdentityDetails[client.id] = Self.identityDetail(for: profile)
         if let index = clients.firstIndex(where: { $0.id == client.id }) {
             clients[index] = client

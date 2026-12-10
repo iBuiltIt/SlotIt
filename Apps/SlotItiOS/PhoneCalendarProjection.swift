@@ -88,6 +88,7 @@ struct PhoneCalendarProjection: Sendable {
         let name: String
         let clientNames: [String]
         let participantIDs: Set<UUID>
+        let sessionIDs: Set<UUID>
         let time: AppointmentTime
         let status: Status
         let isRepeating: Bool
@@ -109,12 +110,17 @@ struct PhoneCalendarProjection: Sendable {
     }
 
     let days: [Day]
+    let birthdayCandidates: [ClientBirthday.Candidate]
 
     static func read(_ days: [Date], from store: PracticeStore, includesRemoval: Bool) throws -> Self {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = store.timeZone
         let dayKeys = Set(days.map { AppointmentTime.dayKey($0, in: calendar) })
         let clients = try Dictionary(uniqueKeysWithValues: store.clients().map { ($0.id, $0) })
+        let birthdayCandidates = try store.clientProfiles().map {
+            ClientBirthday.Candidate(client: $0.client, birthday: $0.details.birthday)
+        }
+        let dropIns = (try? store.dayAttendeePlans())?.dropIns ?? [:]
         let bookingStates = try store.bookingStates()
         let states = Dictionary(uniqueKeysWithValues: bookingStates.map { ($0.id, $0) })
         let repeatingIDs = try store.repeatingBookingIDs(for: bookingStates)
@@ -133,6 +139,12 @@ struct PhoneCalendarProjection: Sendable {
             if let roster { return Set(roster.members.map(\.id)) }
             if let solo { return [solo.id] }
             return []
+        }
+
+        func sessionIDs(for roster: GroupRoster?, solo: Client?, visitID: UUID?) -> Set<UUID> {
+            let primary = participantIDs(for: roster, solo: solo)
+            guard let visitID, let planned = dropIns[visitID] else { return primary }
+            return Set(ClientBirthday.sessionIDs(primary, dropIns: planned))
         }
 
         func names(for roster: GroupRoster?, solo: Client?) -> [String] {
@@ -170,6 +182,7 @@ struct PhoneCalendarProjection: Sendable {
             add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
                       clientNames: names(for: booking.group, solo: booking.client),
                       participantIDs: participantIDs(for: booking.group, solo: booking.client),
+                      sessionIDs: sessionIDs(for: booking.group, solo: booking.client, visitID: booking.id),
                       time: booking.time, status: status, isRepeating: repeating, isLocked: locked, removal: removal))
         }
 
@@ -177,9 +190,10 @@ struct PhoneCalendarProjection: Sendable {
             let client = clients[state.clientID]
             for held in state.heldTimes {
                 let name = state.group?.name ?? client?.name ?? "Visit"
+                let people = participantIDs(for: state.group, solo: client)
                 add(Visit(id: "\(state.id)-\(held.start.timeIntervalSince1970)-\(held.duration)", visitID: nil,
                           name: name, clientNames: names(for: state.group, solo: client),
-                          participantIDs: participantIDs(for: state.group, solo: client),
+                          participantIDs: people, sessionIDs: people,
                           time: held, status: .hold, isRepeating: false, isLocked: false))
             }
         }
@@ -193,6 +207,7 @@ struct PhoneCalendarProjection: Sendable {
                     add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
                               clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client),
                               participantIDs: participantIDs(for: visit.slot.group?.roster, solo: visit.slot.client),
+                              sessionIDs: sessionIDs(for: visit.slot.group?.roster, solo: visit.slot.client, visitID: visit.id),
                               time: time, status: blocks.contains { $0.overlaps(time) } ? .paused : status,
                               isRepeating: true, isLocked: false, removal: includesRemoval ? .proposal(visit) : nil))
                 }
@@ -205,6 +220,6 @@ struct PhoneCalendarProjection: Sendable {
             }
             return Day(date: day, visits: ordered, blackouts: blocks.compactMap { $0.occurrence(on: day) })
         }
-        return Self(days: rows)
+        return Self(days: rows, birthdayCandidates: birthdayCandidates)
     }
 }

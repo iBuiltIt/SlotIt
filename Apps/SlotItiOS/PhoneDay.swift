@@ -18,6 +18,7 @@ struct PhoneDay: Sendable {
     let notes: CalendarSessionNotes
     let attendeePlans: DayAttendeePlans?
     let attendance: PracticeAttendanceSnapshot?
+    let birthdayCandidates: [ClientBirthday.Candidate]
 
     var firstOpening: AppointmentTime? {
         for entry in entries {
@@ -118,7 +119,8 @@ struct PhoneDay: Sendable {
                     clientWebLinks: clientWebLinks, entries: entries,
                     pausedBookingIDs: pausedBookingIDs, repeatingBookingIDs: try store.repeatingBookingIDs(for: states),
                     trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,
-                    attendeePlans: attendeePlans, attendance: attendance)
+                    attendeePlans: attendeePlans, attendance: attendance,
+                    birthdayCandidates: profiles.map { ClientBirthday.Candidate(client: $0.client, birthday: $0.details.birthday) })
     }
 
     private static func openings(in day: DateInterval, calendar: Calendar, hours: PracticeHours,

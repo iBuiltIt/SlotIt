@@ -267,12 +267,17 @@ struct PhoneCalendarView<DayContent: View>: View {
                 if page.period == .week {
                     PhoneCalendarWeekView(days: days, selected: page.date, calendar: calendar,
                                           scrollMark: scrollBinding, clock: { practice.now },
+                                          birthdayCandidates: display.birthdayCandidates,
+                                          includedClientIDs: clientFilter.wrappedValue.applied,
                                           openDay: { openDay($0, visitID: $1) }, removeVisit: requestRemoval)
                         .refreshable { await load(key) }
                 } else {
                     PhoneCalendarMonthView(days: days, selected: page.date, calendar: calendar,
                                            scrollMark: scrollBinding, showsAll: Binding(get: { page.showsAllVisits }, set: { page.showsAllVisits = $0 }),
-                                           clock: { practice.now }, selectDay: setDate,
+                                           clock: { practice.now },
+                                           birthdayCandidates: display.birthdayCandidates,
+                                           includedClientIDs: clientFilter.wrappedValue.applied,
+                                           selectDay: setDate,
                                            openDay: { openDay($0, visitID: $1) }, removeVisit: requestRemoval)
                         .refreshable { await load(key) }
                 }

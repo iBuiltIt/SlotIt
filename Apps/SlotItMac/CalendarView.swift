@@ -494,7 +494,10 @@ struct CalendarView: View {
                 let visibleAppointments = dayAppointments.filter { clientFilter.includes($0.participantIDs) }
                 let visibleProposals = previews.visits.filter { clientFilter.includes($0.visit.slot.participantIDs) }
                 timeline(interval, appointments: visibleAppointments, proposals: visibleProposals, blackouts: blackouts,
-                         conflictIDs: Set(visibleHolds.map(\.id)))
+                         conflictIDs: Set(visibleHolds.map(\.id)),
+                         birthdayHolds: visibleHolds.map {
+                             ClientBirthday.Visit(id: $0.id, participantIDs: $0.participantIDs)
+                         })
                     .task(id: [previews.query.planningRevision, practice.sessionNotesRevision, practice.ledgerRevision]) {
                         await loadSessionNotes(for: visibleAppointments, proposals: visibleProposals.map(\.visit))
                     }
@@ -529,15 +532,19 @@ struct CalendarView: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
             ForEach(holds) { hold in
+                let birthday = holdBirthdayPhrase(hold)
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(hold.name)
+                        HStack(spacing: 5) {
+                            Text(hold.name)
+                            if let birthday { BirthdaySymbol(phrase: birthday).accessibilityHidden(true) }
+                        }
                         Text(hold.times.map { conflictTimeLabel($0, locale: .current) }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("Review Conflict…") { conflictReview = .booking(hold.id) }
-                        .accessibilityLabel("Review booking conflict for \(hold.name)")
+                        .accessibilityLabel("Review booking conflict for \(hold.name)\(birthday.map { ", \($0)" } ?? "")")
                     #if DEBUG || SLOTIT_CUSTOMER_SYNC
                     if hold.hasPrepaidReview, let access = MacPrepaidSessionReview.reviewAccess(for: soloAttendanceAccess) {
                         Button("Review Prepaid Session…") {
@@ -552,6 +559,13 @@ struct CalendarView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func holdBirthdayPhrase(_ hold: BookingHold) -> String? {
+        guard practice.calendar.isDate(day, inSameDayAs: .now) else { return nil }
+        let named = practice.birthdayPeople(on: day, included: clientFilter.applied)
+            .filter { hold.participantIDs.contains($0.clientID) }
+        return named.isEmpty ? nil : ClientBirthday.phrase(for: named)
     }
 
     private func loadBookingHolds(_ query: ConflictQuery) async {
@@ -607,7 +621,8 @@ struct CalendarView: View {
     }
 
     private func timeline(_ interval: DateInterval, appointments: [Appointment], proposals: [StandingBookingPreview],
-                          blackouts: [TrainerBlock.Occurrence], conflictIDs: Set<UUID>) -> DayTimeline {
+                          blackouts: [TrainerBlock.Occurrence], conflictIDs: Set<UUID>,
+                          birthdayHolds: [ClientBirthday.Visit]) -> DayTimeline {
         let addAppointment: ((Int) -> Void)? = practice.activeClients.isEmpty ? nil : { startMinute in
             draft = .new(day: day, startMinute: startMinute)
         }
@@ -651,7 +666,9 @@ struct CalendarView: View {
                            }.map(\.visit.id)),
                            blockTime: { startBlackout(at: $0) },
                            openBlackout: { blackout = .init(day: day, occurrence: $0) },
-                           moveBlackoutVisit: moveBlackoutVisit, cancelBlackoutVisit: cancelBlackoutVisit)
+                           moveBlackoutVisit: moveBlackoutVisit, cancelBlackoutVisit: cancelBlackoutVisit,
+                           includedClientIDs: clientFilter.applied,
+                           birthdayHolds: birthdayHolds)
     }
 
     @ViewBuilder
@@ -1148,6 +1165,8 @@ private struct DayTimeline: View {
     let openBlackout: (TrainerBlock.Occurrence) -> Void
     let moveBlackoutVisit: (BlackoutVisit) -> Void
     let cancelBlackoutVisit: (BlackoutVisit) -> Void
+    let includedClientIDs: Set<UUID>
+    let birthdayHolds: [ClientBirthday.Visit]
 
     @GestureState private var dragGestureActive = false
     @State private var drag: AppointmentDrag?
@@ -1248,6 +1267,7 @@ private struct DayTimeline: View {
         }
         let timelineHeight = position(of: bounds.end, from: bounds.start) + (gap?.height ?? 0) + 12
         let unplaced = proposals.map(\.visit).filter { $0.time == nil }
+        let birthdays = birthdayPlacement(now: now)
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
@@ -1289,7 +1309,8 @@ private struct DayTimeline: View {
                             // Keep simultaneous lanes aligned. A clear card on the right can use the label space.
                             let canUseGutter = placement.lane == placement.laneCount - 1 && !placement.overlapsTimedBlock
                             let cardWidth = laneWidth + (canUseGutter ? gutter : 0)
-                            timelineCard(card, compact: height < 49, height: height, bounds: bounds, gap: gap, now: now)
+                            timelineCard(card, compact: height < 49, height: height, bounds: bounds, gap: gap, now: now,
+                                         birthday: birthdays.phrase(for: card.id))
                                 .frame(width: max(0, cardWidth - 5), height: height)
                                 .overlay {
                                     if selectedID == card.id {
@@ -1312,7 +1333,7 @@ private struct DayTimeline: View {
                             let card = Card(id: preview.appointment.id, client: preview.appointment.client,
                                             time: target, appointment: preview.appointment)
                             bookingSurface(for: card) {
-                                bookedFace(card: card, compact: height < 49)
+                                bookedFace(card: card, compact: height < 49, birthday: birthdays.phrase(for: card.id))
                             }
                                 .frame(width: width - 5, height: height)
                                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color.accentColor, lineWidth: 2) }
@@ -1362,8 +1383,11 @@ private struct DayTimeline: View {
         .accessibilityLabel("Day timeline")
         .coordinateSpace(.named(CoordinateSpace.viewport))
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !allDay.isEmpty || timed.count > 1 {
+            if !allDay.isEmpty || timed.count > 1 || !birthdays.unscheduled.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
+                    if !birthdays.unscheduled.isEmpty {
+                        BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
+                    }
                     ForEach(allDay) { occurrence in
                         blackoutButton(occurrence, allDay: true)
                     }
@@ -1644,12 +1668,28 @@ private struct DayTimeline: View {
         .id(visit.id)
     }
 
+    private func birthdayPlacement(now: Date) -> ClientBirthday.Placement {
+        var visits: [ClientBirthday.Visit] = []
+        visits.reserveCapacity(appointments.count + proposals.count + birthdayHolds.count)
+        for appointment in appointments {
+            visits.append(ClientBirthday.Visit(id: appointment.id, participantIDs: practice.birthdaySessionIDs(
+                primary: appointment.participantIDs, visitID: appointment.id)))
+        }
+        for preview in proposals {
+            visits.append(ClientBirthday.Visit(id: preview.visit.id, participantIDs: practice.birthdaySessionIDs(
+                primary: preview.visit.slot.participantIDs, visitID: preview.visit.id)))
+        }
+        visits.append(contentsOf: birthdayHolds)
+        return practice.birthdayPlacement(on: day.start, now: now, visits: visits, included: includedClientIDs)
+    }
+
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval,
-                              gap: AttendanceGap?, now: Date) -> some View {
+                              gap: AttendanceGap?, now: Date, birthday: String?) -> some View {
         let appointment = card.appointment ?? Appointment(id: card.id, client: card.client, time: card.time, group: card.roster)
         return bookingSurface(for: card) {
             HStack(spacing: 0) {
-                bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds, gap: gap)
+                bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds, gap: gap,
+                                  birthday: birthday)
                 noteButtons(for: card)
                 if appointment.group == nil { referenceButtons(for: card.client.id) }
                 if let visit = attendanceVisit(for: card) {
@@ -1678,7 +1718,7 @@ private struct DayTimeline: View {
 
     @ViewBuilder
     private func bookedCardContent(_ card: Card, appointment: Appointment, compact: Bool, height: CGFloat,
-                                   bounds: DateInterval, gap: AttendanceGap?) -> some View {
+                                   bounds: DateInterval, gap: AttendanceGap?, birthday: String?) -> some View {
         let outcome = attendance[card.id]
         let confirmed = confirmedIDs.contains(card.id)
         let scheduleConflict = conflictIDs.contains(card.id)
@@ -1704,7 +1744,8 @@ private struct DayTimeline: View {
         }
         selectableFace(card, deletion: remove) {
             let face = bookedFace(card: card, compact: compact,
-                                  confirmed: confirmed, outcome: outcome, showsAttendanceMark: attendanceVisit(for: card) == nil)
+                                  confirmed: confirmed, outcome: outcome, showsAttendanceMark: attendanceVisit(for: card) == nil,
+                                  birthday: birthday)
                 .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
                 .contentShape(.interaction, RoundedRectangle(cornerRadius: 7))
             if canEdit {
@@ -1735,7 +1776,7 @@ private struct DayTimeline: View {
             return .handled
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: confirmed, outcome: outcome))
+        .accessibilityLabel(bookingAccessibilityLabel(card, confirmed: confirmed, outcome: outcome, birthday: birthday))
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { select() }
         .accessibilityActions {
@@ -2084,7 +2125,8 @@ private struct DayTimeline: View {
     }
 
     private func bookedFace(card: Card, compact: Bool, confirmed: Bool = false,
-                            outcome: VisitAttendance? = nil, showsAttendanceMark: Bool = true) -> some View {
+                            outcome: VisitAttendance? = nil, showsAttendanceMark: Bool = true,
+                            birthday: String? = nil) -> some View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
             if isRepeating(card) { CalendarRepeatIcon() }
@@ -2092,7 +2134,7 @@ private struct DayTimeline: View {
                         compact: compact, locked: confirmed, attendedCount: showsAttendanceMark ? outcome?.attendedCount ?? 0 : 0,
                         paymentDue: tracksPayments && outcome?.hasPaymentIssue == true,
                         away: outcome == nil ? awayNames(card.id, card.roster) : nil,
-                        dropIns: visibleDropIns(for: card, outcome: outcome))
+                        dropIns: visibleDropIns(for: card, outcome: outcome), birthday: birthday)
             Spacer(minLength: 0)
             if let remaining {
                 Text("\(sessionCountText(remaining)) left")
@@ -2122,10 +2164,11 @@ private struct DayTimeline: View {
         card.proposal != nil || repeatingBookingIDs.contains(card.id)
     }
 
-    private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?) -> String {
+    private func bookingAccessibilityLabel(_ card: Card, confirmed: Bool, outcome: VisitAttendance?, birthday: String?) -> String {
         var status = bookingStatusLabels(for: card, outcome: outcome)
         if confirmed { status.insert(VisitLockIndicator.label, at: 0) }
         if isRepeating(card) { status.insert("Repeating appointment", at: 0) }
+        if let birthday { status.append(birthday) }
         if let count = outcome?.attendedCount, count > 0 { status.append(AttendanceIndicator.label(for: count)) }
         if tracksPayments && outcome?.hasPaymentIssue == true { status.append(PaymentDueIndicator.label) }
         var label = ([card.name] + status + [timeRange(card.time)]).joined(separator: ", ")
@@ -2153,11 +2196,12 @@ private struct DayTimeline: View {
 
     private func cardDetails(name: String, status: [String], time: AppointmentTime, compact: Bool,
                              locked: Bool, attendedCount: Int, paymentDue: Bool, away: String?,
-                             dropIns: [String] = []) -> some View {
+                             dropIns: [String] = [], birthday: String? = nil) -> some View {
         ViewThatFits(in: .horizontal) {
             if compact && away == nil {
                 HStack(spacing: 8) {
-                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue, dropIns: dropIns)
+                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue, dropIns: dropIns,
+                              birthday: birthday)
                     cardStatus(status)
                     Text(timeRange(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -2165,7 +2209,8 @@ private struct DayTimeline: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue, dropIns: dropIns)
+                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue, dropIns: dropIns,
+                              birthday: birthday)
                     cardStatus(status)
                 }
                 HStack(spacing: 8) {
@@ -2180,9 +2225,10 @@ private struct DayTimeline: View {
     }
 
     private func cardTitle(_ name: String, locked: Bool, attendedCount: Int, paymentDue: Bool,
-                           dropIns: [String] = []) -> some View {
+                           dropIns: [String] = [], birthday: String? = nil) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(name).font(.callout.weight(.semibold))
+            if let birthday { BirthdaySymbol(phrase: birthday).accessibilityHidden(true) }
             if !dropIns.isEmpty {
                 Text("+\(dropIns.count)")
                     .font(.callout.weight(.semibold))

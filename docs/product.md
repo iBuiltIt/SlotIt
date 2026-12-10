@@ -86,7 +86,14 @@ data, backend paths, and native conflict reviews for those records.
   bookings, ledger entries, and prior archive intervals. Apply activity
   dates and archive intervals to new proposals and vacancy suggestions.
   Show affected dated visits for review. Use a date-only birthday and a
-  calendar-local start date across devices.
+  calendar-local start date across devices. On that calendar day, mark each
+  active client’s birthday with a gift. February 29 is observed on March 1
+  when the year has no February 29. A visit that includes the person shows
+  the gift and their name, including a named drop-in. Someone with no visit
+  that day is named at the start of Day. Week and Month show the gift on
+  today. The Clients list shows it on that person’s row, beside any attention
+  mark. The calendar mark follows the client filter. It is not a Needs
+  Attention issue, and it ends when the day ends.
 - Sync stable reference IDs, labels, and web links. Mac file access grants
   stay on the granting device. Relink a missing file against the same ID.
   The iPhone labels Mac-only references, opens HTTPS links through the

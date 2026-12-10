@@ -205,6 +205,10 @@ struct ClientsView: View {
 
     private var otherList: ClientListKind { list == .active ? .archived : .active }
 
+    private var birthdayClientIDs: Set<UUID> {
+        Set(practice.birthdayPeople(on: .now, included: []).map(\.clientID))
+    }
+
     private var listedClients: [Client] {
         practice.clients.filter { practice.isArchived($0) == (list == .archived) }
     }
@@ -454,6 +458,7 @@ struct ClientsView: View {
                         ForEach(matchingClients) { client in
                             let hasDraft = profileDraft(client.id).wrappedValue != nil
                             let needsAttention = practice.attentionClientIDs.contains(client.id)
+                            let hasBirthday = birthdayClientIDs.contains(client.id)
                             Button {
                                 highlightedClientID = nil
                                 selectClient(client.id)
@@ -467,6 +472,7 @@ struct ClientsView: View {
                                         }
                                     }
                                     .frame(maxWidth: .infinity, alignment: .leading)
+                                    if hasBirthday { BirthdaySymbol(phrase: "Birthday", announces: false) }
                                     if needsAttention { AttentionDot() }
                                     if client.hasProfileConflict {
                                         Image(systemName: "exclamationmark.triangle")
@@ -494,7 +500,8 @@ struct ClientsView: View {
                                 }
                             }
                             .accessibilityAddTraits(client.id == clientID ? .isSelected : [])
-                            .accessibilityValue([needsAttention ? "Needs Attention" : nil, hasDraft ? "Profile edit open" : nil,
+                            .accessibilityValue([needsAttention ? "Needs Attention" : nil, hasBirthday ? "Birthday" : nil,
+                                                 hasDraft ? "Profile edit open" : nil,
                                                  client.hasProfileConflict ? "Profile conflict" : nil]
                                 .compactMap { $0 }.joined(separator: ", "))
                             .accessibilityActions {

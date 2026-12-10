@@ -204,6 +204,8 @@ struct PhoneClientsView: View {
         ForEach(listed, id: \.client.id) { profile in
             let id = profile.client.id
             let needsAttention = attention.contains(id)
+            let hasBirthday = ClientBirthday.occurs(profile.details.birthday ?? "", on: today)
+                && profile.client.isActive(on: today)
             NavigationLink(value: PhoneClientDestination.profile(id)) {
                 HStack {
                     VStack(alignment: .leading, spacing: 4) {
@@ -214,12 +216,14 @@ struct PhoneClientsView: View {
                     }
                     .accessibilityElement(children: .combine)
                     Spacer()
+                    if hasBirthday { BirthdaySymbol(phrase: "Birthday", announces: false) }
                     if needsAttention {
                         PhoneAttentionDot()
                     }
                 }
             }
-            .accessibilityValue(needsAttention ? "Needs Attention" : "")
+            .accessibilityValue([needsAttention ? "Needs Attention" : nil, hasBirthday ? "Birthday" : nil]
+                .compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("client-\(id.uuidString)")
         }
     }

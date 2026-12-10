@@ -4,6 +4,14 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- A gift marks an active client’s birthday on that day only. It appears on a
+  visit that includes them, on their Clients row beside any red attention
+  dot, and at the start of Day when they have no visit. Week and Month show
+  it on today. February 29 is observed on March 1 when the year has no
+  February 29. It follows the calendar’s client filter and is not a Needs
+  Attention issue. The shared check covers the date match, the leap-day
+  rule, active clients, the filter, and a visit versus no visit. The owner
+  has not tried it on a device yet.
 - Mac and iPhone calendars no longer name a time zone. A visit stays at the
   clock time it was booked when the device zone changes. Both Help editions
   say SlotIt doesn’t deal in time zones and a meeting stays at the booked
