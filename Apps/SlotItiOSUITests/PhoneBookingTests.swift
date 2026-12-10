@@ -1403,6 +1403,75 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testRestoresCancelledBookingFromHistory() {
+        let app = launchSamplePractice()
+        let id = bookMorningVisit(at: 540, in: app)
+        openNeedsAttention(in: app)
+        let actions = element("history-visit-actions-\(id)", in: app)
+        XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
+        actions.tap()
+        labelled("Delete Visit…", in: app).tap()
+        labelled("Delete This Visit", in: app).tap()
+        let filter = element("session-log-filter", in: app)
+        XCTAssertTrue(filter.waitForExistence(timeout: 8))
+        filter.tap()
+        labelled("Skipped and Cancelled", in: app).tap()
+        let row = element("history-visit-\(id)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(row.label.contains("Cancelled"), row.label)
+        actions.tap()
+        labelled("Restore Booking", in: app).tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8), app.debugDescription)
+        filter.tap()
+        labelled("Needs Attention", in: app).tap()
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(row.label.contains("Cancelled"), row.label)
+    }
+
+    @MainActor
+    func testRestoresSkippedVisitFromHistory() {
+        let app = launchSamplePractice()
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        element("standing.repeat", in: app).tap()
+        labelled("Weekly", in: app).tap()
+        app.buttons["booking.save"].tap()
+        XCTAssertTrue(visits(in: app).firstMatch.waitForExistence(timeout: 8), app.debugDescription)
+
+        labelled("Week", in: app).tap()
+        element("calendar.next", in: app).tap()
+        let nextWeek = element("calendar.week.day.2026-12-10", in: app)
+        XCTAssertTrue(nextWeek.waitForExistence(timeout: 8), app.debugDescription)
+        nextWeek.tap()
+        let proposal = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", "day.standing.")).firstMatch
+        XCTAssertTrue(proposal.waitForExistence(timeout: 8))
+        let identity = String(proposal.identifier.dropFirst("day.standing.".count))
+        element("visit-actions-\(identity)", in: app).tap()
+        labelled("Skip This Visit…", in: app).tap()
+        element("standing.skip.save", in: app).tap()
+        XCTAssertTrue(proposal.waitForNonExistence(timeout: 8), app.debugDescription)
+
+        openWorkspacePage("Clients", in: app)
+        let history = element("open-client-history", in: app)
+        if !history.isHittable { labelled("Avery Example", in: app).tap() }
+        XCTAssertTrue(history.wait(for: \.isHittable, toEqual: true, timeout: 8), app.debugDescription)
+        history.tap()
+        let filter = element("session-log-filter", in: app)
+        XCTAssertTrue(filter.waitForExistence(timeout: 5))
+        filter.tap()
+        labelled("Skipped and Cancelled", in: app).tap()
+        let row = element("history-visit-\(identity)", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(row.label.contains("Skipped"), row.label)
+        element("history-visit-actions-\(identity)", in: app).tap()
+        labelled("Restore Visit", in: app).tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 8), app.debugDescription)
+    }
+
+    @MainActor
     private func tapCalendarForward(in app: XCUIApplication) {
         let forward = app.buttons["calendar.forward"]
         XCTAssertTrue(forward.waitForExistence(timeout: 5), app.debugDescription)

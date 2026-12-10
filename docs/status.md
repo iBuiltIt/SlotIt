@@ -4,6 +4,11 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- iPhone History shows **Restore Visit** for a skipped standing visit and
+  **Restore Booking** for an individually cancelled booking, using the same
+  rules as the Mac. A History row hides **…** when that menu would be empty.
+  The iPhone History chapter names both actions. The simulator restored a
+  skipped repeat and a cancelled booking from **Skipped and Cancelled**.
 - The Mac title bar keeps **Create client**, **New Appointment**, and **Block Time**
   on every workspace screen. They stay visible on Calendar. On Clients,
   Overview, and the other screens they stay invisible, so the traffic lights,

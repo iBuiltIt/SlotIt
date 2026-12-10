@@ -43,6 +43,7 @@ struct PhoneClientHistoryView: View {
     private var filter: Filter { reading.filter }
     private var search: String { reading.search }
     @State private var visits: [SessionVisit]?
+    @State private var standingSlots: [StandingSlot] = []
     @State private var balance: SessionBalance?
     @State private var loadFailed = false
     @State private var daysAhead = PracticeStore.sessionProjectionDays
@@ -57,6 +58,7 @@ struct PhoneClientHistoryView: View {
     @State private var loadedRequest: Request?
     @State private var reviewMessage: String?
     @State private var actionMessage: String?
+    @State private var restoreFailed = false
 
     @MainActor
     @Observable
@@ -234,6 +236,11 @@ struct PhoneClientHistoryView: View {
         } message: {
             Text("The visit may have changed. Check the updated session and try again.")
         }
+        .alert("Couldn’t restore the visit", isPresented: $restoreFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("The visit may have changed. Check the updated session and try again.")
+        }
         .alert("Couldn’t open visit action", isPresented: Binding(
             get: { reviewMessage != nil }, set: { if !$0 { reviewMessage = nil } }
         )) {
@@ -400,24 +407,25 @@ struct PhoneClientHistoryView: View {
                     .accessibilityLabel("Charge Details")
                     .accessibilityIdentifier("history-charge-\(visit.id.uuidString)")
                 }
-                Menu {
-                    if writesEnabled {
+                if showsActionMenu(visit, asOf: now) {
+                    Menu {
                         attendanceAction(visit, asOf: now)
                         paymentAction(visit)
                         conflictActions(visit)
+                        restoreAction(visit)
                         deleteAction(visit)
                         noteAction(visit)
                         if filter == .attention || filter == .all {
                             attentionActions(visit, asOf: now)
                         }
+                    } label: {
+                        PhoneRowActionIcon(systemName: "ellipsis.circle")
                     }
-                } label: {
-                    PhoneRowActionIcon(systemName: "ellipsis.circle")
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Actions for \(date), \(time)")
+                    .accessibilityIdentifier("history-visit-actions-\(visit.id.uuidString)")
                 }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .accessibilityLabel("Actions for \(date), \(time)")
-                .accessibilityIdentifier("history-visit-actions-\(visit.id.uuidString)")
             }
         }
     }
@@ -473,19 +481,59 @@ struct PhoneClientHistoryView: View {
         }
     }
 
+    private func showsActionMenu(_ visit: SessionVisit, asOf now: Date) -> Bool {
+        guard writesEnabled else { return false }
+        return offersAttendance(visit, asOf: now) || offersPayment(visit) || offersConflictReview(visit)
+            || restoreOffer(visit) != nil || offersDelete(visit) || offersNote(visit)
+            || offersAttention(visit, asOf: now)
+    }
+
+    private func offersPayment(_ visit: SessionVisit) -> Bool {
+        guard loadedRequest == request, !loadFailed, case .booking(let booking) = visit.source,
+              booking.canEdit, booking.overlappingBookingIDs.isEmpty else { return false }
+        return reviewAvailability.groupPayments.contains(visit.id) ||
+            (visit.outcome == .attended && (visit.issues.contains(.needsPayment) || visit.issues.contains(.overage)))
+    }
+
+    private func offersConflictReview(_ visit: SessionVisit) -> Bool {
+        guard loadedRequest == request, !loadFailed else { return false }
+        if case .booking(let booking) = visit.source {
+            if booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty { return true }
+            if reviewAvailability.attendance.contains(visit.id) { return true }
+        }
+        return reviewAvailability.attendeePlans.contains(visit.id) && canReviewAttendeePlan(visit)
+    }
+
+    private func offersDelete(_ visit: SessionVisit) -> Bool {
+        guard loadedRequest == request, !loadFailed,
+              case .booking(let booking) = visit.source, booking.canEdit,
+              booking.overlappingBookingIDs.isEmpty, booking.time != nil,
+              visit.outcome == nil, visit.blackouts.isEmpty, !visit.issues.contains(.attendanceReview) else { return false }
+        return true
+    }
+
+    private func offersNote(_ visit: SessionVisit) -> Bool {
+        guard loadedRequest == request, !loadFailed, canEditNotes,
+              case .booking(let booking) = visit.source, booking.canEdit,
+              booking.overlappingBookingIDs.isEmpty, booking.time != nil else { return false }
+        return true
+    }
+
+    private func offersAttention(_ visit: SessionVisit, asOf now: Date) -> Bool {
+        guard filter == .attention || filter == .all else { return false }
+        return visit.attentionIssues(at: now).contains { $0.kind.canSleep }
+    }
+
     @ViewBuilder
     private func paymentAction(_ visit: SessionVisit) -> some View {
-        if loadedRequest == request, !loadFailed, case .booking(let booking) = visit.source,
-           booking.canEdit, booking.overlappingBookingIDs.isEmpty,
-           reviewAvailability.groupPayments.contains(visit.id) ||
-            (visit.outcome == .attended && (visit.issues.contains(.needsPayment) || visit.issues.contains(.overage))) {
+        if offersPayment(visit) {
             reviewButton("Review Payment", kind: .payment, visit: visit)
         }
     }
 
     @ViewBuilder
     private func conflictActions(_ visit: SessionVisit) -> some View {
-        if loadedRequest == request, !loadFailed {
+        if offersConflictReview(visit) {
             if case .booking(let booking) = visit.source {
                 if booking.phase == .conflict || !booking.overlappingBookingIDs.isEmpty {
                     reviewButton("Review Booking Conflict", kind: .booking, visit: visit)
@@ -501,11 +549,20 @@ struct PhoneClientHistoryView: View {
     }
 
     @ViewBuilder
+    private func restoreAction(_ visit: SessionVisit) -> some View {
+        if let offer = restoreOffer(visit) {
+            switch offer {
+            case .visit(let skip, let heads):
+                Button("Restore Visit") { restoreSkippedVisit(skip, expectedHeads: heads) }
+            case .booking(let booking, let head):
+                Button("Restore Booking") { restoreCancelledBooking(booking, head: head) }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func deleteAction(_ visit: SessionVisit) -> some View {
-        if loadedRequest == request, !loadFailed,
-           case .booking(let booking) = visit.source, booking.canEdit,
-           booking.overlappingBookingIDs.isEmpty, booking.time != nil,
-           visit.outcome == nil, visit.blackouts.isEmpty, !visit.issues.contains(.attendanceReview) {
+        if offersDelete(visit) {
             Button("Delete Visit…", role: .destructive) {
                 requestReview(.delete, visit: visit)
             }
@@ -515,9 +572,7 @@ struct PhoneClientHistoryView: View {
 
     @ViewBuilder
     private func noteAction(_ visit: SessionVisit) -> some View {
-        if loadedRequest == request, !loadFailed, canEditNotes,
-           case .booking(let booking) = visit.source, booking.canEdit,
-           booking.overlappingBookingIDs.isEmpty, booking.time != nil {
+        if offersNote(visit) {
             reviewButton(visit.note?.text == nil ? "Add Note…" : "Edit Note…", kind: .note, visit: visit)
         }
     }
@@ -694,6 +749,76 @@ struct PhoneClientHistoryView: View {
         }
     }
 
+    private enum RestoreOffer {
+        case visit(StandingVisit, Set<UUID>)
+        case booking(BookingState, BookingOperation)
+    }
+
+    private static let unrestorableCancellationReasons: Set<String> = [
+        "Repeating schedule ended", "Weekly appointment deleted", "Group disbanded"
+    ]
+
+    private func restoreOffer(_ visit: SessionVisit) -> RestoreOffer? {
+        guard loadedRequest == request, !loadFailed,
+              case .booking(let booking) = visit.source, booking.phase == .cancelled else { return nil }
+        if booking.canRestoreStandingProposal, let skip = restorableSkip(booking) {
+            return .visit(skip, booking.headIDs)
+        }
+        guard !booking.canRestoreStandingProposal, visit.outcome == nil, let head = booking.heads.first,
+              !Self.unrestorableCancellationReasons.contains(head.reason ?? "") else { return nil }
+        return .booking(booking, head)
+    }
+
+    private func restorableSkip(_ booking: BookingState) -> StandingVisit? {
+        guard let slotID = booking.heads.first?.standingSlotID,
+              let origin = standingSlots.first(where: { $0.id == slotID }),
+              let date = booking.heads.first?.occurrenceDate.flatMap(civilDay) else { return nil }
+        let cycle = origin.cycleIndex(on: date)
+        return standingSlots.lazy.filter { $0.seriesID == origin.seriesID }.compactMap { slot in
+            slot.occurrence(inCycle: cycle).flatMap { slot.visit(on: $0) }
+        }.first { visit in
+            visit.id == booking.id && visit.slot.isActive(on: visit.civilDate) &&
+                visit.slot.group?.id == booking.group?.id
+        }
+    }
+
+    private func civilDay(_ date: String) -> Date? {
+        (try? AppointmentTime(civilDate: date, minuteOfDay: 720, zone: practice.store.timeZone, duration: 1))
+            .map { practice.calendar.startOfDay(for: $0.start) }
+    }
+
+    private func restoreSkippedVisit(_ visit: StandingVisit, expectedHeads: Set<UUID>) {
+        guard writesEnabled else { return }
+        do {
+            try practice.store.restoreSkippedStandingVisit(visit, expectedHeads: expectedHeads, recording: onBookingEdit)
+            reviewSaved()
+        } catch {
+            refresh += 1
+            restoreFailed = true
+        }
+    }
+
+    private func restoreCancelledBooking(_ booking: BookingState, head: BookingOperation) {
+        guard writesEnabled else { return }
+        do {
+            guard let host = try practice.store.clients().first(where: { $0.id == booking.clientID }) else {
+                throw BookingError.appointmentChanged
+            }
+            let appointment = Appointment(id: booking.id, client: host, time: head.time, group: head.group)
+            if head.standingSlotID != nil {
+                try practice.store.restoreCancelledStandingBooking(appointment, expectedHeads: booking.headIDs,
+                                                                   recording: onBookingEdit)
+            } else {
+                try practice.store.restoreCancelledOneOff(appointment, expectedHeads: booking.headIDs,
+                                                          recording: onBookingEdit)
+            }
+            reviewSaved()
+        } catch {
+            refresh += 1
+            restoreFailed = true
+        }
+    }
+
     private nonisolated static func currentAppointment(for booking: BookingState, in store: PracticeStore) throws -> Appointment? {
         try store.appointments().first {
             $0.id == booking.id && $0.time == booking.time && $0.client.id == booking.clientID && $0.group == booking.group
@@ -816,7 +941,7 @@ struct PhoneClientHistoryView: View {
         let cutoff = practice.now
         let clientID = client.id
         do {
-            let (visits, balance, availability, hasBillingHistory) = try await practice.reader.read { store in
+            let (visits, balance, availability, hasBillingHistory, standingSlots) = try await practice.reader.read { store in
                 var days: [Date] = []
                 if request.daysAhead > 0 {
                     days = store.sessionProjectionDates(asOf: cutoff, daysAhead: request.daysAhead)
@@ -838,10 +963,12 @@ struct PhoneClientHistoryView: View {
                 }
                 return (visits, try store.sessionBalance(for: clientID),
                         ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts), groupPayments: Set(paymentIDs)),
-                        try store.hasBillingHistory(for: clientID))
+                        try store.hasBillingHistory(for: clientID),
+                        try store.standingSlots())
             }
             guard !Task.isCancelled, request == self.request else { return }
             self.visits = visits
+            self.standingSlots = standingSlots
             self.balance = balance
             self.hasBillingHistory = hasBillingHistory
             reviewAvailability = availability
