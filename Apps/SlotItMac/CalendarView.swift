@@ -704,15 +704,12 @@ struct CalendarView: View {
                         .accessibilityLabel("Next \(unit)")
                         .help("Next \(unit) (⌥→)")
                 }
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(title)
-                        .font(.title2.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .accessibilityAddTraits(.isHeader)
-                    CalendarPracticeTimeNote(practiceTimeZone: calendar.timeZone)
-                }
-                .layoutPriority(1)
+                Text(title)
+                    .font(.title2.weight(.semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityAddTraits(.isHeader)
+                    .layoutPriority(1)
                 Button("Today") {
                     let now = Date.now
                     if mode != .day || !calendar.isDate(day, inSameDayAs: now) { day = now }

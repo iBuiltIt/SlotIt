@@ -92,3 +92,26 @@ entry after the revised material is in the generated edition.
   **Drop-in:**. iPhone uses **Other attendees:**. The circle still shows the
   headcount. No current picture shows a saved drop-in name, so no screenshot
   is waiting.
+- Mac Day (`manual/mac/day-calendar.md`): `images/practice-time.png` only
+  showed **Times in Eastern Time**. The chapter no longer uses it. Delete
+  the picture. No replacement is needed. The unused iPhone picture
+  `manual/ios/images/ios-recurring-guest-day.png` also shows **Times in
+  Greenwich Mean Time** and is not in a chapter. Delete it.
+- Recapture these calendar pictures without the time-zone line. Keep the
+  same visits, menus, and prompts.
+  - iPhone Day (`manual/ios/day-calendar.md`):
+    `images/ios-calendar-periods.png`,
+    `images/ios-day-calendar-sample.png`,
+    `images/ios-press-and-drag-visit.png`,
+    `images/ios-blackout-lock-resumed.png`, and
+    `images/ios-skipped-blackout.png`. Each shows **Times in Eastern Time**.
+    Also recapture `images/ios-day-large-text.png` at enlarged text, with
+    an empty attendance circle, a saved check, and a noon opening with a
+    plus. The chapter omits that picture until then.
+  - iPhone follow-up (`manual/ios/follow-up.md`):
+    `images/ios-day-payment-actions.png` shows **Times in Eastern Time**
+    beside the visit menu.
+  - Mac Day (`manual/mac/day-calendar.md`):
+    `images/calendar-week.png`, `images/mac-remove-week-visit.png`, and
+    `images/mac-blackout-lock-resumed.png` show **Times in Eastern Time**.
+    `images/mac-sync-issues.png` shows **Calendar time (GMT)**.

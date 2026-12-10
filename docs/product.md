@@ -63,9 +63,9 @@ data, backend paths, and native conflict reviews for those records.
   availability. A missing window means unrestricted for manual booking.
   Keep the calendar time zone fixed after setup until a zone migration has
   an approved rule for future and historical visits.
-- Mac and iPhone share one practice clock. In Day, Week, Month, and Year,
-  show **Times in …** when the device uses a different time zone. Keep
-  time-zone labels on the calendar only.
+- Mac and iPhone do not name a time zone. A visit stays on the calendar at
+  the clock time it was booked, including when the device zone changes or
+  the user travels.
 - Practice Hours default to 08:00–22:00 every day and can be split or empty.
   They guide the display and shorthand time interpretation. Bookings outside
   those hours remain visible and can be saved if the normal rules allow it.

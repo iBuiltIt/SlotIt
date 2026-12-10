@@ -2,15 +2,14 @@ import XCTest
 
 final class PhoneBookingTests: XCTestCase {
     @MainActor
-    func testPracticeTimeNoteAppearsOnlyOnCalendarWhenDeviceClockDiffers() {
+    func testBookedVisitKeepsItsTimeWhenTheDeviceZoneChanges() {
         let app = launchSamplePractice(deviceTimeZoneID: "Pacific/Auckland")
-        let note = app.staticTexts["calendar.practice-time"]
-        XCTAssertTrue(note.waitForExistence(timeout: 8), app.debugDescription)
-        XCTAssertTrue(note.label.hasPrefix("Times in "))
+        XCTAssertTrue(app.buttons["day.today"].waitForExistence(timeout: 8), app.debugDescription)
+        assertNoTimeZoneLabel(in: app)
 
         for period in ["Week", "Month", "Year", "Day"] {
             labelled(period, in: app).tap()
-            XCTAssertTrue(note.isHittable, app.debugDescription)
+            assertNoTimeZoneLabel(in: app)
         }
 
         element("day.next", in: app).tap()
@@ -20,20 +19,20 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(opening.waitForExistence(timeout: 8))
         opening.tap()
         XCTAssertTrue(app.buttons["booking.save"].waitForExistence(timeout: 5))
-        XCTAssertFalse(note.isHittable)
+        assertNoTimeZoneLabel(in: app)
         chooseClient("Avery Example", in: app)
         app.buttons["booking.save"].tap()
         let booked = visits(in: app).firstMatch
         XCTAssertTrue(booked.waitForExistence(timeout: 8), app.debugDescription)
         let bookedLabel = booked.label
-        XCTAssertTrue(note.isHittable)
+        assertNoTimeZoneLabel(in: app)
 
         app.terminate()
         app.launchEnvironment["TZ"] = "America/New_York"
         app.launch()
         XCTAssertTrue(booked.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertEqual(booked.label, bookedLabel)
-        XCTAssertFalse(note.exists)
+        assertNoTimeZoneLabel(in: app)
     }
 
     @MainActor
@@ -2410,6 +2409,13 @@ final class PhoneBookingTests: XCTestCase {
         let confirmation = app.alerts["Delete purchase?"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 8), app.debugDescription)
         return confirmation
+    }
+
+    @MainActor
+    private func assertNoTimeZoneLabel(in app: XCUIApplication) {
+        XCTAssertFalse(app.staticTexts["calendar.practice-time"].exists, app.debugDescription)
+        let namedZone = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Times in ")).firstMatch
+        XCTAssertFalse(namedZone.exists, app.debugDescription)
     }
 
     @MainActor

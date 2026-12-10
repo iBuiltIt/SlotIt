@@ -4,6 +4,11 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- Mac and iPhone calendars no longer name a time zone. A visit stays at the
+  clock time it was booked when the device zone changes. Both Help editions
+  say SlotIt doesn’t deal in time zones and a meeting stays at the booked
+  time even when you travel. The pictures that still show **Times in Eastern
+  Time** are in the Help backlog.
 - A saved Day visit keeps the names of people who were marked present and are
   not already in the visit name. Mac shows **Drop-in:** and the same **+N**
   count. iPhone shows **Other attendees:**. A planned person who was marked
@@ -123,10 +128,9 @@ Updated 2026-12-10.
 - The owner confirmed same-day press-and-drag works well in **SlotIt Test**
   on iPhone 13. The gesture moves one occurrence at a time for unlocked
   visits without recorded attendance.
-- The owner approved keeping one practice clock and showing a time-zone note
-  only on Calendar when the device uses a different zone. Both apps use
-  **Times in …** in the calendar header. Both bundled Help editions cover
-  the note and show the current attendance and prepaid-session reviews.
+- The owner decided SlotIt does not name a time zone. Mac and iPhone no
+  longer show **Times in …**. A visit stays at the clock time it was booked
+  when the device zone changes, including while traveling.
 
 ## Verification that affects current work
 
@@ -170,14 +174,10 @@ Updated 2026-12-10.
   occurrence. **Edit Visit…**, Undo and Redo, and Day actions at the
   largest text size also passed. Shared checks passed for overlap
   protection, occurrence identity, and Undo.
-- With fake data and simulated device zones, the Mac calendar showed the
-  note only when the clocks differed. **Today** and an 8 a.m. booking kept
-  the practice date and time. New Appointment and Block Time used plain
-  time labels. On iPhone Simulator, the calendar note passed in all four
-  calendar views, stayed out of the visit editor, and disappeared when the
-  clocks matched. Booking time and no-show eligibility checks passed.
-  The signed **SlotIt Test** build showed the note in Day on iPhone 13
-  with a disposable Eastern Time practice.
+- On iPhone Simulator, Day, Week, Month, Year, and the visit editor showed
+  no time-zone label. A booked visit kept the same label after relaunch in
+  another device zone. The Mac verification build compiled with the
+  calendar note removed.
 
 ## Open decisions
 

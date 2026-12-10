@@ -42,8 +42,6 @@
 		DD0000000000000000000B10 /* PracticeHoursSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B10 /* PracticeHoursSettings.swift */; };
 		DD0000000000000000000B90 /* PaymentTrackingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B90 /* PaymentTrackingSettings.swift */; };
 		DD0000000000000000000B11 /* PracticeHoursSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B10 /* PracticeHoursSettings.swift */; };
-		DD0000000000000000000B12 /* CalendarPracticeTimeNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B12 /* CalendarPracticeTimeNote.swift */; };
-		DD0000000000000000000B13 /* CalendarPracticeTimeNote.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B12 /* CalendarPracticeTimeNote.swift */; };
 		DD0000000000000000000BF0 /* ClientFilterControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000BF0 /* ClientFilterControls.swift */; };
 		DD0000000000000000000BF1 /* ClientFilterControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000BF0 /* ClientFilterControls.swift */; };
 		DD0000000000000000000B91 /* PaymentTrackingSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000B90 /* PaymentTrackingSettings.swift */; };
@@ -188,7 +186,6 @@
 		AA0000000000000000000222 /* ClientProfileConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClientProfileConflictReview.swift; path = Apps/SlotItShared/ClientProfileConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000399 /* ScheduleConflictReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ScheduleConflictReview.swift; path = Apps/SlotItShared/ScheduleConflictReview.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000B10 /* PracticeHoursSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PracticeHoursSettings.swift; path = Apps/SlotItShared/PracticeHoursSettings.swift; sourceTree = SOURCE_ROOT; };
-		AA0000000000000000000B12 /* CalendarPracticeTimeNote.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = CalendarPracticeTimeNote.swift; path = Apps/SlotItShared/CalendarPracticeTimeNote.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000BF0 /* ClientFilterControls.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ClientFilterControls.swift; path = Apps/SlotItShared/ClientFilterControls.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000B90 /* PaymentTrackingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PaymentTrackingSettings.swift; path = Apps/SlotItShared/PaymentTrackingSettings.swift; sourceTree = SOURCE_ROOT; };
 		AA0000000000000000000BD2 /* DayAttendance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = DayAttendance.swift; path = Apps/SlotItShared/DayAttendance.swift; sourceTree = SOURCE_ROOT; };
@@ -434,7 +431,6 @@
 				AA0000000000000000000222 /* ClientProfileConflictReview.swift */,
 				AA0000000000000000000399 /* ScheduleConflictReview.swift */,
 				AA0000000000000000000B10 /* PracticeHoursSettings.swift */,
-				AA0000000000000000000B12 /* CalendarPracticeTimeNote.swift */,
 				AA0000000000000000000BF0 /* ClientFilterControls.swift */,
 				AA0000000000000000000B90 /* PaymentTrackingSettings.swift */,
 				AA0000000000000000000BD0 /* VisitStatusIndicators.swift */,
@@ -648,7 +644,6 @@
 				DD0000000000000000000222 /* ClientProfileConflictReview.swift in Sources */,
 				DD0000000000000000000399 /* ScheduleConflictReview.swift in Sources */,
 				DD0000000000000000000B10 /* PracticeHoursSettings.swift in Sources */,
-				DD0000000000000000000B12 /* CalendarPracticeTimeNote.swift in Sources */,
 				DD0000000000000000000BF0 /* ClientFilterControls.swift in Sources */,
 				DD0000000000000000000B90 /* PaymentTrackingSettings.swift in Sources */,
 				DD0000000000000000000BD0 /* VisitStatusIndicators.swift in Sources */,
@@ -717,7 +712,6 @@
 				DD0000000000000000000232 /* ClientProfileConflictReview.swift in Sources */,
 				DD0000000000000000000400 /* ScheduleConflictReview.swift in Sources */,
 				DD0000000000000000000B11 /* PracticeHoursSettings.swift in Sources */,
-				DD0000000000000000000B13 /* CalendarPracticeTimeNote.swift in Sources */,
 				DD0000000000000000000BF1 /* ClientFilterControls.swift in Sources */,
 				DD0000000000000000000B91 /* PaymentTrackingSettings.swift in Sources */,
 				DD0000000000000000000BD1 /* VisitStatusIndicators.swift in Sources */,

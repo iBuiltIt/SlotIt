@@ -4,7 +4,7 @@
 
 Tap **Menu → Calendar** and choose **Day**, **Week**, **Month**, or **Year**. Tap a date in Year to open its month. In Month, tap a date and choose **Open Day** in its preview. The lower-left **Back** and **Forward** arrows retrace those steps.
 
-Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day. Tap **Today** to return to the current date at your practice.
+Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day. Tap **Today** to return to the current date.
 
 ![The iPhone Month view shows the four period buttons and client filter above the selected date. Future visits have a minus button at the right.](images/ios-calendar-periods.png "In Month, tap a date to see the visits you can open or remove.")
 
@@ -13,10 +13,6 @@ Tap **Filter by client**, the circle with three lines, in **Day**, **Week**, **M
 The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Tap **Clear client filter** to the left of the filled filter button to see every client again. If the button is tucked away, look under **More**.
 
 ![Day shows Sam’s previous-note clock and empty attendance circle, Robin’s saved check, an open time with a plus, and a padlock by Morgan’s name.](images/ios-day-calendar-sample.png "Use the circle to record attendance and the plus to book an open time.")
-
-When your iPhone uses a different time zone from your practice, look below the calendar date controls for **Times in …**.
-
-![At enlarged text size, Day shows Times in Eastern Time, an empty attendance circle, a saved check, and a noon opening with a plus.](images/ios-day-large-text.png "Tap the open time or its plus to book.")
 
 ## Book and move an appointment
 
@@ -34,7 +30,7 @@ In **New Visit**, open the client and group picker. **Search names** finds any p
 
 ![New Visit on iPhone shows Avery Example selected and fields for Repeats, Date, Start time and Duration.](images/ios-new-visit.png "Check the date and time before saving the visit.")
 
-Choose the time your client expects at the practice. If your practice is in New York and you’re visiting Vancouver, choose the time you agreed to in New York. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
+SlotIt doesn’t deal in time zones. A meeting stays on the calendar at the time you booked, even when you travel. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
 
 A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. If you’ve promised a booked time, tap **…** on the visit and choose **Lock Time**. A padlock appears beside the visit name.
 

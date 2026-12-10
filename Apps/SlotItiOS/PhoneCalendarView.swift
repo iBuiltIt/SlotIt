@@ -102,7 +102,6 @@ struct PhoneCalendarView<DayContent: View>: View {
                     VStack(spacing: 0) {
                         picker
                         controls
-                        CalendarPracticeTimeNote(practiceTimeZone: calendar.timeZone)
                         if failure == key && displayedKey == key { retryRow }
                     }
                 }
