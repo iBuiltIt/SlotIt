@@ -22,7 +22,9 @@ struct PhonePlannedAttendeesEditor: View {
     @State private var health: PhoneAttendeeRosterState.Status?
     @State private var explanation: String?
     @State private var saveError: String?
-    @State private var showingPicker: AddMode?
+    @State private var search = ""
+    @FocusState private var searching: Bool
+    @State private var showingRecurringPicker = false
     @State private var schedule: ScheduleRequest?
     @State private var pendingSchedule: ScheduleRequest?
     @State private var showingRecurring = false
@@ -52,11 +54,6 @@ struct PhonePlannedAttendeesEditor: View {
     private struct Load: Equatable {
         var replace = false
         var refresh = 0
-    }
-
-    private enum AddMode: String, Identifiable {
-        case oneTime, recurring
-        var id: Self { self }
     }
 
     private struct ScheduleRequest: Identifiable {
@@ -101,7 +98,8 @@ struct PhonePlannedAttendeesEditor: View {
     private var showsTitleInForm: Bool { textSize.isAccessibilitySize }
 
     private var visitEditor: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            editorHeader
             Form {
                 if showsTitleInForm {
                     Text(title)
@@ -139,30 +137,15 @@ struct PhonePlannedAttendeesEditor: View {
                     ProgressView("Loading planned attendees")
                 }
             }
-            .navigationTitle(showsTitleInForm ? "" : title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(health == .current ? "Cancel" : "Close", action: cancel)
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(saving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if review != nil {
-                        Button("Save", action: save)
-                            .keyboardShortcut("s", modifiers: .command)
-                            .disabled(!hasChanges || !canEdit || saving)
-                            .accessibilityIdentifier("save-planned-attendees")
-                    }
-                }
-            }
+            .accessibilityIdentifier("planned-attendees-roster")
         }
+        .background(Color(uiColor: .systemGroupedBackground))
         .interactiveDismissDisabled(hasChanges || saving)
-        .sheet(item: $showingPicker, onDismiss: openPendingSchedule) { mode in
+        .sheet(isPresented: $showingRecurringPicker, onDismiss: openPendingSchedule) {
             if let review {
                 PhoneDropInPicker(catalog: catalog, candidates: eligibleClients(review),
-                                  title: mode == .recurring ? "Add Recurring Attendee" : "Add Drop-in") { person in
-                    add(person, mode: mode, review: review)
+                                  title: "Add Recurring Attendee") { person in
+                    queueSchedule(for: person, review: review)
                 }
             }
         }
@@ -209,6 +192,35 @@ struct PhonePlannedAttendeesEditor: View {
         }
     }
 
+    private var editorHeader: some View {
+        ZStack {
+            if !showsTitleInForm {
+                Text(title)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+            }
+            HStack {
+                Button(health == .current ? "Cancel" : "Close", action: cancel)
+                    .keyboardShortcut(.cancelAction)
+                    .disabled(saving)
+                    .accessibilityIdentifier("cancel-planned-attendees")
+                Spacer()
+                if review != nil {
+                    Button("Save", action: save)
+                        .keyboardShortcut("s", modifiers: .command)
+                        .disabled(!hasChanges || !canEdit || saving)
+                        .accessibilityIdentifier("save-planned-attendees")
+                }
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.large)
+            .tint(.primary)
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 8)
+    }
+
     private func statusSection(_ explanation: String, health: PhoneAttendeeRosterState.Status) -> some View {
         Section {
             Label(explanation, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
@@ -247,14 +259,23 @@ struct PhonePlannedAttendeesEditor: View {
             ForEach(otherAttendees(review)) { person in
                 dropInRow(person, review: review, identities: identities)
             }
-            Button("Add for This Visit", systemImage: "person.badge.plus") { showingPicker = .oneTime }
-                .accessibilityIdentifier("add-one-time-attendee")
             if review.standingStart != nil {
-                Button("Add Recurring Attendee", systemImage: "repeat") { showingPicker = .recurring }
+                Button("Add Recurring Attendee", systemImage: "repeat") { showingRecurringPicker = true }
                     .accessibilityIdentifier("add-recurring-attendee")
                 if !plans(review).isEmpty {
                     Button("Recurring Attendees…") { showingRecurring = true }
                 }
+            }
+            HStack {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField("Find a client or guest", text: $search)
+                    .focused($searching)
+                    .accessibilityIdentifier("find-visit-attendee")
+            }
+            PhoneDropInChoices(candidates: eligibleClients(review), identities: identities, search: search) { person in
+                addForVisit(person, review: review)
             }
         }
         .disabled(!canEdit)
@@ -263,62 +284,71 @@ struct PhonePlannedAttendeesEditor: View {
     private func dropInRow(_ attendee: PlannedDropIn, review: PlannedAttendeesReview, identities: [UUID: String]) -> some View {
         let name = catalog.name(attendee.person)
         let plan = plans(review).first { $0.id == attendee.id }
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(name)
-                    if case .client(let id) = attendee.person, let detail = identities[id] {
-                        Text(detail).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let plan {
-                        let count = futureDurations(plan, review: review).count
-                        Text(count == 1 ? "Recurring · 1 visit from here" : "Recurring · \(count) visits from here")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+        return HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name)
+                if case .client(let id) = attendee.person, let detail = identities[id] {
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Menu {
-                    if let plan, plan.schedule.stoppedBefore == nil, !draft.ending.contains(plan.id), review.standingStart != nil {
-                        Button("Edit Schedule…") { schedule = ScheduleRequest(person: attendee.person, plan: plan) }
-                    }
-                    if case .client(let id) = attendee.person {
-                        Button("View Profile") { onOpenClient(id) }
-                    }
-                    Button("Remove from This Visit", role: .destructive) { remove(attendee, from: review) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .frame(minWidth: 44, minHeight: 44)
+                if let plan {
+                    let count = futureDurations(plan, review: review).count
+                    Text(count == 1 ? "Recurring · 1 visit from here" : "Recurring · \(count) visits from here")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Actions for \(name)")
+                if tracksPayments, case .client(let id) = attendee.person {
+                    dropInPaymentDetails(attendee, clientID: id, plan: plan, review: review)
+                }
             }
-            if case .client(let id) = attendee.person {
-                payerControl(attendee, id: id, plan: plan, review: review)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 4)
+
+            if tracksPayments, plan == nil, case .client(let id) = attendee.person, !catalog.isNoCharge(id) {
+                dropInPayerButton(attendee, name: name)
             }
+            Menu {
+                if let plan, plan.schedule.stoppedBefore == nil, !draft.ending.contains(plan.id), review.standingStart != nil {
+                    Button("Edit Schedule…") { schedule = ScheduleRequest(person: attendee.person, plan: plan) }
+                }
+                if case .client(let id) = attendee.person {
+                    Button("View Profile") { onOpenClient(id) }
+                }
+                Button("Remove from This Visit", role: .destructive) { remove(attendee, from: review) }
+            } label: {
+                PhoneRowActionIcon(systemName: "ellipsis.circle")
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Actions for \(name)")
         }
+        .listRowInsets(EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 10))
     }
 
     @ViewBuilder
-    private func payerControl(_ attendee: PlannedDropIn, id: UUID, plan: ScheduledDropInPlan?, review: PlannedAttendeesReview) -> some View {
-        if !tracksPayments {
-            EmptyView()
-        } else if catalog.isNoCharge(id) {
+    private func dropInPaymentDetails(_ attendee: PlannedDropIn, clientID: UUID, plan: ScheduledDropInPlan?,
+                                      review: PlannedAttendeesReview) -> some View {
+        if catalog.isNoCharge(clientID) {
             Text("No Charge").font(.caption).foregroundStyle(.secondary)
-        } else {
-            if plan == nil {
-                Toggle("Charge Self", isOn: Binding(get: { attendee.usesOwnSessions }, set: { ownsSessions in
-                    guard let index = draft.oneTime.firstIndex(where: { $0.id == attendee.id }) else { return }
-                    draft.oneTime[index] = PlannedDropIn(id: attendee.id, person: attendee.person, usesOwnSessions: ownsSessions)
-                }))
-                .accessibilityLabel("Charge Self for \(catalog.name(attendee.person))")
-            } else if attendee.usesOwnSessions {
+        } else if attendee.usesOwnSessions {
+            if plan != nil {
                 Text("Charge Self").font(.caption).foregroundStyle(.secondary)
             }
-            if attendee.usesOwnSessions {
-                let durations = plan.map { futureDurations($0, review: review) } ?? [review.time.duration]
-                PhoneAttendeeShortfall(count: catalog.shortfall(id, durations: durations))
-            }
+            let durations = plan.map { futureDurations($0, review: review) } ?? [review.time.duration]
+            PhoneAttendeeShortfall(count: catalog.shortfall(clientID, durations: durations))
         }
+    }
+
+    private func dropInPayerButton(_ attendee: PlannedDropIn, name: String) -> some View {
+        Button {
+            guard let index = draft.oneTime.firstIndex(where: { $0.id == attendee.id }) else { return }
+            draft.oneTime[index] = PlannedDropIn(id: attendee.id, person: attendee.person, usesOwnSessions: !attendee.usesOwnSessions)
+        } label: {
+            Text(attendee.usesOwnSessions ? "$" : "$!")
+                .fontWeight(.semibold)
+                .frame(width: PhoneRowActionIcon.width, height: PhoneRowActionIcon.width)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Charge Self for \(name)")
+        .accessibilityValue(attendee.usesOwnSessions ? "Uses own sessions" : "Uses visit payer")
     }
 
     private var dateFormat: Date.FormatStyle {
@@ -378,20 +408,25 @@ struct PhonePlannedAttendeesEditor: View {
         }
     }
 
-    private func add(_ person: DropInPerson, mode: AddMode, review: PlannedAttendeesReview) {
+    private func addForVisit(_ person: DropInPerson, review: PlannedAttendeesReview) {
         guard canEdit else { return }
-        if mode == .recurring {
-            let existing = plans(review).first {
-                person != .guest && $0.schedule.person == person && $0.schedule.stoppedBefore == nil &&
-                    !draft.ending.contains($0.id) && $0.visits.contains { $0.id == review.id }
-            }
-            pendingSchedule = ScheduleRequest(person: person, plan: existing)
-        } else if case .client(let id) = person,
-                  (draft.oneTime + recurring(review)).contains(where: { $0.person == person }) {
+        if case .client(let id) = person,
+           (draft.oneTime + recurring(review)).contains(where: { $0.person == person }) {
             draft.away.remove(.client(id))
         } else {
             draft.oneTime.append(PlannedDropIn(person: person))
         }
+        searching = false
+        search = ""
+    }
+
+    private func queueSchedule(for person: DropInPerson, review: PlannedAttendeesReview) {
+        guard canEdit else { return }
+        let existing = plans(review).first {
+            person != .guest && $0.schedule.person == person && $0.schedule.stoppedBefore == nil &&
+                !draft.ending.contains($0.id) && $0.visits.contains { $0.id == review.id }
+        }
+        pendingSchedule = ScheduleRequest(person: person, plan: existing)
     }
 
     private func openPendingSchedule() {
@@ -560,26 +595,12 @@ struct PhoneDropInPicker: View {
     @State private var search = ""
 
     var body: some View {
-        let identities = phoneGroupIdentities(catalog.profiles)
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let matches = candidates.filter {
-            query.isEmpty || $0.matchesName(query) || identities[$0.id]?.localizedStandardContains(query) == true
-        }
-        let includesGuest = allowsGuest && (query.isEmpty || "Guest".localizedStandardContains(query))
         NavigationStack {
             List {
-                if includesGuest {
-                    Button("Guest", systemImage: "person.fill.questionmark") { choose(.guest) }
-                        .accessibilityIdentifier("choose-drop-in-guest")
-                }
-                if matches.isEmpty && !includesGuest {
-                    ContentUnavailableView("No matching clients", systemImage: "magnifyingglass")
-                }
-                ForEach(matches) { client in
-                    Button { choose(.client(client.id)) } label: {
-                        PhoneGroupPersonLabel(client: client, detail: identities[client.id])
-                    }
-                    .accessibilityIdentifier("choose-drop-in-\(client.id.uuidString)")
+                PhoneDropInChoices(candidates: candidates, identities: phoneGroupIdentities(catalog.profiles),
+                                   search: search, allowsGuest: allowsGuest) { person in
+                    onChoose(person)
+                    dismiss()
                 }
             }
             .navigationTitle(title)
@@ -592,9 +613,33 @@ struct PhoneDropInPicker: View {
             }
         }
     }
+}
 
-    private func choose(_ person: DropInPerson) {
-        onChoose(person)
-        dismiss()
+private struct PhoneDropInChoices: View {
+    let candidates: [Client]
+    let identities: [UUID: String]
+    let search: String
+    var allowsGuest = true
+    let onChoose: (DropInPerson) -> Void
+
+    var body: some View {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = candidates.filter {
+            query.isEmpty || $0.matchesName(query) || identities[$0.id]?.localizedStandardContains(query) == true
+        }
+        let includesGuest = allowsGuest && (query.isEmpty || "Guest".localizedStandardContains(query))
+        if includesGuest {
+            Button("Guest", systemImage: "person.fill.questionmark") { onChoose(.guest) }
+                .accessibilityIdentifier("choose-drop-in-guest")
+        }
+        if matches.isEmpty && !includesGuest {
+            Text("No matching clients").foregroundStyle(.secondary)
+        }
+        ForEach(matches) { client in
+            Button { onChoose(.client(client.id)) } label: {
+                PhoneGroupPersonLabel(client: client, detail: identities[client.id])
+            }
+            .accessibilityIdentifier("choose-drop-in-\(client.id.uuidString)")
+        }
     }
 }

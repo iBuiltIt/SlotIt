@@ -4,6 +4,18 @@ Updated 2026-12-09.
 
 ## Current focus
 
+- On iPhone, the Day card’s clock icon opens the previous visit note in
+  one tap. **Attendees** has search, **Guest**, and eligible clients under
+  **Other Attendees**. Signed SlotIt Test on iPhone 13 opened Avery’s
+  previous note directly and added a guest and a named client to the same
+  roster draft. The **Attendees** header stays above the scrolling roster.
+  On iPhone 13, **Cancel** and **Save** stayed visible from the top to the
+  bottom of a longer draft, and **Cancel** worked from the bottom. Added
+  guests and named clients use compact rows. On iPhone 13, the payer symbol
+  toggled on the named client’s row and a credit shortfall appeared when
+  applicable. Simulator verified the note on the first repeat, both header
+  buttons with the keyboard open and after scrolling, and saved and reopened
+  the guest, named client, and payer choice.
 - Day shows matching session counts beside the payer controls. On Mac and
   signed SlotIt Test on iPhone 13, Avery showed `7×1` with Avery checked
   and `0×2` after checking Robin in the same group. On iPhone, **View**

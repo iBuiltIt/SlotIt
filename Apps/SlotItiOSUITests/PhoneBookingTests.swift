@@ -622,6 +622,64 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testAttendeesAddsAGuestAndAClientInline() {
+        let app = launchSamplePractice(priced: true, minute: 510)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 8))
+        opening.tap()
+        chooseClient("Avery Example", in: app)
+        app.buttons["booking.save"].tap()
+
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.waitForExistence(timeout: 8))
+        visit.tap()
+        let attendees = app.buttons["day.attendees"]
+        XCTAssertTrue(attendees.waitForExistence(timeout: 5))
+        attendees.tap()
+
+        let search = app.textFields["find-visit-attendee"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Add for This Visit"].exists)
+        let guest = app.buttons["choose-drop-in-guest"]
+        XCTAssertTrue(guest.exists)
+        guest.tap()
+
+        let cancel = app.buttons["cancel-planned-attendees"]
+        let save = app.buttons["save-planned-attendees"]
+        search.tap()
+        search.typeText("Sam")
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(save.isHittable)
+        XCTAssertFalse(guest.exists)
+        XCTAssertFalse(app.buttons["Robin Example"].exists)
+        let sam = app.buttons["Sam Example"]
+        XCTAssertTrue(sam.waitForExistence(timeout: 5))
+        sam.tap()
+        let samActions = app.buttons["Actions for Sam Example"]
+        let payer = app.buttons["Charge Self for Sam Example"]
+        XCTAssertTrue(samActions.exists)
+        XCTAssertTrue(payer.exists)
+        XCTAssertEqual(payer.frame.midY, samActions.frame.midY, accuracy: 1)
+        XCTAssertEqual(payer.frame.midY, app.staticTexts["Sam Example"].frame.midY, accuracy: 1)
+        XCTAssertEqual(payer.value as? String, "Uses visit payer")
+        payer.tap()
+        XCTAssertEqual(payer.value as? String, "Uses own sessions")
+
+        let form = app.collectionViews.containing(.textField, identifier: "find-visit-attendee").firstMatch
+        form.swipeUp()
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(save.isHittable)
+        XCTAssertTrue(save.isEnabled)
+        save.tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 8))
+        if !attendees.isHittable { visit.tap() }
+        attendees.tap()
+        XCTAssertTrue(app.buttons["Actions for Sam Example"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Actions for Guest"].exists)
+        XCTAssertEqual(payer.value as? String, "Uses own sessions")
+    }
+
+    @MainActor
     func testTracksGroupAttendanceWithAGuestWithoutPricing() {
         let app = launchSamplePractice()
         openWorkspacePage("Settings", in: app)
@@ -1530,6 +1588,7 @@ final class PhoneBookingTests: XCTestCase {
         let firstVisit = visits(in: app).firstMatch
         XCTAssertTrue(firstVisit.waitForExistence(timeout: 8))
         let firstID = String(firstVisit.identifier.dropFirst("day.visit.".count))
+        XCTAssertFalse(app.buttons["previous-visit-note-\(firstID)"].exists)
         element("visit-actions-\(firstID)", in: app).tap()
         XCTAssertFalse(element("compare-note-versions", in: app).exists)
         labelled("Add Note…", in: app).tap()
@@ -1557,9 +1616,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(firstRepeat.waitForExistence(timeout: 8))
         let repeatID = String(firstRepeat.identifier.dropFirst("day.visit.".count))
         XCTAssertNotEqual(repeatID, firstID)
-        element("visit-actions-\(repeatID)", in: app).tap()
-        XCTAssertFalse(element("compare-note-versions", in: app).exists)
-        let preview = labelled("Previous Visit Note", in: app)
+        let preview = app.buttons["previous-visit-note-\(repeatID)"]
         XCTAssertTrue(preview.waitForExistence(timeout: 5), app.debugDescription)
         preview.tap()
         XCTAssertTrue(app.navigationBars["Previous Visit Note"].waitForExistence(timeout: 5))

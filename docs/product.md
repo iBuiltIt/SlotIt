@@ -127,10 +127,14 @@ data, backend paths, and native conflict reviews for those records.
   matching sessions leaves attendance available. The iPhone card shows
   available credit for the scheduled visit.
   In Day, **Attendees** adds people to the attendance draft or opens the
-  roster for a future visit. Uncheck anyone who did not come and use the
-  circle again to save the correction. The card opens its details even when
-  attendance needs review. Offer available review actions and visit notes
-  there. Scroll just enough to reveal the panel as it opens or grows,
+  roster for a future visit. In the iPhone roster, search or choose a client
+  or **Guest** under **Other Attendees**, then save the roster. Keep **Cancel**
+  and **Save** visible above the roster while it scrolls or the keyboard is
+  open. Put the payer symbol beside an added client’s name. Uncheck anyone
+  who did not come and use the circle again to save the correction.
+  The card opens its details even when attendance needs review. Offer
+  available review actions and visit notes there. Scroll just enough to
+  reveal the panel as it opens or grows,
   keeping the visit card in view when there is room for both.
   Day shows the actual headcount for multiple attendees, including guests.
   **Needs Attention** shows missing attendance after the end of a dated
@@ -205,8 +209,9 @@ data, backend paths, and native conflict reviews for those records.
 - A note belongs to one dated visit and moves with it. Clearing is a saved
   revision. A saved note is immediately available from the next eligible
   visit, even before the visit with the note starts or attendance is saved.
-  The preview skips cancellations and no-shows. An intervening eligible
-  visit without a note stops the preview. Offer **Compare Note Versions** in
+  The clock icon on that Day card opens the note directly. The preview skips
+  cancellations and no-shows. An intervening eligible visit without a note
+  stops the preview. Offer **Compare Note Versions** in
   **Review Sync Issues** when different saved versions need a choice,
   including an edit competing with a cleared note.
 - Revalidate pending edits and review choices against the current revision.

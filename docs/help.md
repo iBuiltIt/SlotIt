@@ -96,18 +96,24 @@ entry after the revised material is in the generated edition.
   sessions that cover one person and `0×2` for none that cover a pair.
   Update iPhone Day Calendar `ios-day-calendar-sample.png` and
   `ios-day-large-text.png` to show the circle on an eligible and a recorded
-  visit and the available sessions beside the visit time. In both Follow-up
-  chapters, show how to open **Review Payment…** from the visit’s Day actions.
+  visit and the available sessions beside the visit time. In the iPhone
+  Attendance chapter, show how to open a previous note with the clock icon
+  on the Day card. Show that icon on a visit in `ios-day-calendar-sample.png`.
+  In both Follow-up chapters, show how to open **Review Payment…** from the
+  visit’s Day actions.
 - Mac and iPhone Day Calendar, Attendance, and Groups chapters. Open the card
   and use **Attendees** to add a drop-in or to plan a future roster. Show corrections
   by unchecking names and saving with the circle. Explain that Day scrolls
   to show the opened panel. For a flagged visit, open its details and use
   the review action shown there. Replace Mac Groups
   `planned-attendees.png` with the **Attendees** editor showing an unchecked
-  regular and an added guest. In iPhone Groups, update
-  `ios-planned-attendees-large-text.png` and `ios-synced-recurring-guest.png`
-  to show **Attendees** with the dated roster and recurring guest. Replace
-  `ios-group-attendance.png` with the Day panel showing a drop-in and payer.
+  regular and an added guest. In iPhone Groups, show how to find or choose a
+  client or **Guest** under **Other Attendees** and save from the fixed header.
+  Show the payer symbol on the same row as an added client. Update
+  `ios-planned-attendees-large-text.png` to show the inline search and choices
+  and `ios-synced-recurring-guest.png` to show the saved recurring guest in
+  **Attendees**. Replace `ios-group-attendance.png` with the Day panel showing
+  a drop-in and payer.
 - Mac and iPhone Day Calendar chapters. Describe the padlock beside the
   visit name and the **Unlock Time** action. Update Mac
   `mac-blackout-lock-resumed.png` and iPhone `ios-calendar-periods.png`,

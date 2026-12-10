@@ -812,14 +812,21 @@ struct DayView: View {
                     }
                 }
             }
-            if (writesEnabled && showsActions) || previous != nil || canOpenProfile || !links.isEmpty {
+            if let previous {
+                Button {
+                    previousNote = PreviousNoteSheet(id: visitID, note: previous)
+                } label: {
+                    PhoneRowActionIcon(systemName: "clock.arrow.circlepath", tint: .secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Previous Visit Note")
+                .accessibilityIdentifier("previous-visit-note-\(visitID.uuidString)")
+            }
+            if (writesEnabled && showsActions) || canOpenProfile || !links.isEmpty {
                 Menu {
                     if writesEnabled { actions() }
                     if writesEnabled, let noteRequest {
                         Button(current == nil ? "Add Note…" : "Edit Note…") { openNote(noteRequest) }
-                    }
-                    if let previous {
-                        Button("Previous Visit Note") { previousNote = PreviousNoteSheet(id: visitID, note: previous) }
                     }
                     if canOpenProfile, let profileID {
                         Button("Open Client") { onOpenClient?(profileID, visitID) }
