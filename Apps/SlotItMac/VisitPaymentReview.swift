@@ -69,7 +69,7 @@ struct VisitPaymentReview: View {
         .sheet(item: $purchase) { request in
             GroupPurchaseEditor(practice: practice, account: request.line.account, offer: request.offer,
                                 package: request.line.required, pricingPlanID: request.line.pricingPlanID) {
-                load(message: "Purchase recorded. Review the available credit for this visit.")
+                applyPurchasedSession(for: request.line)
             }
         }
         .sheet(item: $dropInAction, onDismiss: { load(message: notice) }) { request in
@@ -221,6 +221,26 @@ struct VisitPaymentReview: View {
             loadFailed = true
         }
         loading = false
+    }
+
+    private func applyPurchasedSession(for line: VisitPaymentLine) {
+        do {
+            let updated = try practice.store.reviewVisitPayment(for: appointment)
+            guard let current = updated.first(where: { $0.account == line.account && $0.isHost == line.isHost }),
+                  let settlement = current.settlement else {
+                load(message: "Purchase recorded. This visit still needs a session that covers it.")
+                return
+            }
+            settle(settlement)
+            let after = try practice.store.reviewVisitPayment(for: appointment)
+            if after.allSatisfy({ $0.status != .needsPayment && $0.status != .overage }) {
+                dismiss()
+            } else {
+                load(message: "Purchase recorded and 1 session applied to this visit.")
+            }
+        } catch {
+            load(message: "Purchase recorded. Review the available credit for this visit.")
+        }
     }
 
     private func settle(_ settlement: VisitPaymentLine.Settlement) {

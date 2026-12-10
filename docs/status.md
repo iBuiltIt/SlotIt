@@ -11,8 +11,9 @@ Updated 2026-12-09.
   a different roster changes only that date and applies the session that
   fits. The store test replaced Stefan with Jack, returned the session, and
   left the visit needing payment, then cleared it. `./run-test.sh` and
-  `./iphone-test.sh` built and opened the apps. A screen walkthrough is
-  still open.
+  `./iphone-test.sh` built and opened the apps. Clicking a visit opens its
+  card, and **Attendees** is on that card once the visit can be recorded or
+  already has attendance. A screen walkthrough is still open.
 - The session list on Mac and iPhone keeps the **…** menu and uses one
   order: **Attendance**, **Review Payment**, conflict reviews, schedule
   actions, **Add Note** or **Edit Note**, then **Sleep Until** or **Wake

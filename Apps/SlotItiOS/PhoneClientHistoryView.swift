@@ -465,9 +465,6 @@ struct PhoneClientHistoryView: View {
     @ViewBuilder
     private func attendanceAction(_ visit: SessionVisit, asOf now: Date) -> some View {
         if offersAttendance(visit, asOf: now) {
-            if visit.outcome == nil {
-                reviewButton("Attendance", kind: .recordAttendance, visit: visit)
-            }
             Button("Attendees") {
                 if let appointment = try? practice.store.appointments().first(where: { $0.id == visit.id }) {
                     roster = appointment

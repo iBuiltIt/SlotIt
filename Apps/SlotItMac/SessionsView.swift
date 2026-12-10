@@ -763,16 +763,7 @@ struct SessionsView: View {
         let eligible = row.blackouts.isEmpty && !soloConflict && !attendeeConflict && !attendeePlansUnavailable
             && outcome?.status != .paymentConflict
         if eligible {
-            let hasPlan = attendeePlans?.away[appointment.id] != nil || attendeePlans?.dropIns[appointment.id] != nil
-            let hasSharedOutcome = practice.sharedAttendanceIDs.contains(appointment.id)
-            let hasSoloOutcome = practice.legacySoloAttendanceIDs.contains(appointment.id)
             let attendedIsAvailable = AttendanceKind.attended.canRecord(for: appointment.time, at: now)
-            let opensEditor = appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasPlan || outcome == nil))
-            if opensEditor || outcome == nil {
-                if attendedIsAvailable || (outcome == nil && AttendanceKind.noShow.canRecord(for: appointment.time, at: now)) {
-                    Button("Attendance") { openGroupAttendance(appointment) }
-                }
-            }
             if attendedIsAvailable || outcome != nil {
                 Button("Attendees") { attendanceRoster = appointment }
             }

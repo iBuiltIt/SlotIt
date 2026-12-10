@@ -266,10 +266,10 @@ struct DayView: View {
                 didEdit()
             } catch { actionError = true }
         }
-        .confirmationDialog("Cancel this visit?", isPresented: Binding(
+        .confirmationDialog(cancellation?.fromBlackout == true ? "Cancel this visit?" : "Delete Visit?", isPresented: Binding(
             get: { cancellation != nil }, set: { if !$0 { cancellation = nil } }
         ), presenting: cancellation) { request in
-            Button(request.fromBlackout ? "Cancel Without Charge" : "Cancel Visit", role: .destructive) { cancelVisit(request) }
+            Button(request.fromBlackout ? "Cancel Without Charge" : "Delete Visit", role: .destructive) { cancelVisit(request) }
             Button("Keep Visit", role: .cancel) {}
         } message: { request in
             if request.fromBlackout {
@@ -279,7 +279,7 @@ struct DayView: View {
                     Text("Cancel \(request.appointment.displayName)’s visit.")
                 }
             } else {
-                Text("\(request.appointment.displayName) will keep the cancelled visit in History.")
+                Text("\(request.appointment.displayName) will keep the deleted visit in History.")
             }
         }
         .confirmSequentialNoShowClear($sequentialNoShowClear, save: clearSequentialNoShow)
@@ -547,6 +547,11 @@ struct DayView: View {
                         (paused || !locked || repeating || booking.time.start > practice.now) ? {
                          scheduleSheet = ScheduleSheet(kind: .edit(.visit(target, resolvingBlackout: paused)))
                      } : nil,
+                     correctRoster: writesEnabled && !paused && !hasOverlap &&
+                        (AttendanceKind.attended.canRecord(for: booking.time, at: practice.now) ||
+                         groupCount != nil || soloOutcome != nil) ? {
+                         visitSheet = VisitSheet(kind: .roster(booking))
+                     } : nil,
                      planVisit: canPlan ? {
                          visitSheet = VisitSheet(kind: .plan(target, nil, roster))
                      } : nil, reviews: [review, rosterReview].compactMap { $0 }) {
@@ -569,21 +574,16 @@ struct DayView: View {
                         }
                     }
                 } else if paused, let state, state.canEdit {
-                    Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.booking(booking), resolvingBlackout: true))) }
+                    Divider()
                     Button("Cancel Without Charge…", role: .destructive) {
                         cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs),
                                                     fromBlackout: true)
                     }
                 } else if let state, state.canEdit {
+                    Button(state.phase == .confirmed ? "Unlock Time" : "Lock Time") { setLock(for: booking, state: state) }
                     if showsPracticeActions, !prepaidNeedsReview, hasPaymentDue,
                        groupAttendance?.requiresPaymentChoice != true {
                         Button("Review Payment…") { visitSheet = VisitSheet(kind: .payment(booking)) }
-                    }
-                    Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.booking(booking)))) }
-                        .disabled(locked && !repeating && booking.time.start <= practice.now)
-                    Button(state.phase == .confirmed ? "Unlock Time" : "Lock Time") { setLock(for: booking, state: state) }
-                    Button("Cancel Visit…", role: .destructive) {
-                        cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
                     }
                     #if DEBUG || SLOTIT_CUSTOMER_SYNC
                     if prepaidNeedsReview, let scope = activePrepaidReviewScope,
@@ -595,10 +595,10 @@ struct DayView: View {
                         .accessibilityIdentifier("review-prepaid-session")
                     }
                     #endif
-                    if showsPracticeActions, !prepaidNeedsReview {
-                        if let review { visitReviewAction(review) }
-                        bookedVisitActions(booking, roster: roster, moveNeedsReview: moveNeedsReview,
-                                           includesAttendance: connectedAccess == nil && review == nil)
+                    if showsPracticeActions, !prepaidNeedsReview, let review { visitReviewAction(review) }
+                    Divider()
+                    Button("Delete…", role: .destructive) {
+                        cancellation = Cancellation(appointment: booking, revisions: state.headIDs.union(state.confirmationIDs))
                     }
                 }
             }
@@ -629,14 +629,9 @@ struct DayView: View {
                          visitSheet = VisitSheet(kind: .plan(target, visit.slot, roster))
                      } : nil, reviews: reviews) {
                 if showsPracticeActions {
-                    Button("Edit Visit…") { scheduleSheet = ScheduleSheet(kind: .edit(.visit(.proposal(visit)))) }
                     Button("Skip This Visit…") { scheduleSheet = ScheduleSheet(kind: .skip(visit)) }
+                    Divider()
                     Button("End Repeats…", role: .destructive) { scheduleSheet = ScheduleSheet(kind: .end(visit)) }
-                    attendeePlanAction(.proposal(visit), standing: visit.slot, roster: roster)
-                    if !paused, !needsNewTime, roster.canRecordAttendance,
-                       let time = visit.time, AttendanceKind.attended.canRecord(for: time, at: practice.now) {
-                        Button("Attendance…") { visitSheet = VisitSheet(kind: .groupAttendance(.proposal(visit))) }
-                    }
                 }
             }
         case .blackout(let block):
@@ -685,25 +680,6 @@ struct DayView: View {
 
     private func attendeeRoster(for visitID: UUID) -> PhoneAttendeeRosterState {
         PhoneAttendeeRosterState.day(currentDay?.attendeePlans, lastSeen: lastAttendeePlans, for: visitID)
-    }
-
-    @ViewBuilder
-    private func bookedVisitActions(_ booking: Appointment, roster: PhoneAttendeeRosterState, moveNeedsReview: Bool,
-                                    includesAttendance: Bool) -> some View {
-        let shared = currentDay?.attendance?.shared[booking.id]
-        let solo = currentDay?.attendance?.solo[booking.id]
-        if AttendanceKind.attended.canRecord(for: booking.time, at: practice.now) {
-            Button("Attendees") { visitSheet = VisitSheet(kind: .roster(booking)) }
-        } else if roster.status == .disputed || (solo?.decision == nil && shared?.decision == nil) {
-            attendeePlanAction(.booking(booking), standing: nil, roster: roster)
-        }
-        if includesAttendance, !moveNeedsReview, roster.canRecordAttendance, currentDay?.attendance != nil,
-           AttendanceKind.attended.canRecord(for: booking.time, at: practice.now) {
-            let group = booking.group != nil || shared?.blocksBookingEdit == true || !roster.dropIns.isEmpty || !roster.away.isEmpty
-            Button("Attendance…") {
-                visitSheet = VisitSheet(kind: group ? .groupAttendance(.booking(booking)) : .soloAttendance(booking))
-            }
-        }
     }
 
     private struct VisitReview: Identifiable {
@@ -788,7 +764,8 @@ struct DayView: View {
                                         group: GroupRoster?, showsActions: Bool = true, isPaused: Bool = false,
                                         isRepeating: Bool, isLocked: Bool = false, paymentDue: Bool = false,
                                         visit: DayAttendanceVisit?, allowsAttendance: Bool, scroll: ScrollViewProxy,
-                                        editVisit: (() -> Void)?, planVisit: (() -> Void)?, reviews: [VisitReview],
+                                        editVisit: (() -> Void)?, correctRoster: (() -> Void)? = nil,
+                                        planVisit: (() -> Void)?, reviews: [VisitReview],
                                         @ViewBuilder actions: () -> Actions) -> some View {
         let previous = currentDay?.notes.previous[visitID]
         let current = currentDay?.notes.current[visitID]?.text
@@ -797,13 +774,18 @@ struct DayView: View {
         let links = showsPracticeActions && group == nil ? currentDay?.clientWebLinks[clientID] ?? [] : []
         let hasDetails = showsPracticeActions && visit != nil
         let isOpen = hasDetails && dayAttendance.opened?.id == visitID
-        let remaining = visit.flatMap { remainingCredit(for: $0.time, clientID: clientID, group: group) }
+        let remaining = visit.flatMap { remainingCredit(for: $0.time, clientID: clientID, group: group, roster: roster) }
+        let hasMenu = (writesEnabled && showsActions) || canOpenProfile || !links.isEmpty
+        let hasCurrentNote = writesEnabled && noteRequest != nil && current != nil
+        let hasAttendance = allowsAttendance && visit != nil
+        let iconCount = (previous == nil ? 0 : 1) + (hasCurrentNote ? 1 : 0) + (hasMenu ? 1 : 0) + (hasAttendance ? 1 : 0)
+        let stackIcons = iconCount > 3
         let face = HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
                 entryLabel(name, time: entry.interval, status: status.isEmpty ? nil : status.joined(separator: " · "),
                            isPaused: isPaused, isRepeating: isRepeating, isLocked: isLocked,
                            attendedCount: attendedCount, paymentDue: paymentDue, showsAttendanceMark: !allowsAttendance,
-                           remainingCredit: remaining)
+                           remainingCredit: remaining, singleLine: stackIcons)
                 if showsPracticeActions {
                     if let group, roster.status != .current || !roster.away.isEmpty || !roster.dropIns.isEmpty {
                         PhoneAttendeeRosterSummary(state: roster, group: group,
@@ -841,51 +823,30 @@ struct DayView: View {
                     }
                 }
             }
-            if let previous {
-                Button {
-                    previousNote = PreviousNoteSheet(id: visitID, note: previous)
-                } label: {
-                    PhoneRowActionIcon(systemName: "clock.arrow.circlepath", tint: .secondary)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Previous Visit Note")
-                .accessibilityIdentifier("previous-visit-note-\(visitID.uuidString)")
-            }
-            if (writesEnabled && showsActions) || canOpenProfile || !links.isEmpty {
-                Menu {
-                    if writesEnabled { actions() }
-                    if writesEnabled, let noteRequest {
-                        Button(current == nil ? "Add Note…" : "Edit Note…") { openNote(noteRequest) }
+            if stackIcons {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        visitActionsMenu(name: name, time: entry.interval, visitID: visitID, current: current,
+                                         noteRequest: noteRequest, correctRoster: correctRoster, planVisit: planVisit,
+                                         roster: roster, editVisit: editVisit, profileID: profileID,
+                                         canOpenProfile: canOpenProfile, links: links, actions: actions)
+                        if hasAttendance, let visit { attendanceControl(visit) }
                     }
-                    if canOpenProfile, let profileID {
-                        Button("Open Client") { onOpenClient?(profileID, visitID) }
+                    HStack(spacing: 0) {
+                        if let previous { previousNoteControl(visitID: visitID, note: previous) }
+                        if hasCurrentNote, let noteRequest { currentNoteControl(visitID: visitID, request: noteRequest) }
                     }
-                    if !links.isEmpty {
-                        Menu("Web Links", systemImage: "link") {
-                            ForEach(links) { reference in
-                                if case .web(let url) = reference.target {
-                                    if url.scheme?.lowercased() == "https" {
-                                        Link(reference.label, destination: url)
-                                    } else {
-                                        Button(reference.label) { webLinkAddress = url }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } label: {
-                    PhoneRowActionIcon(systemName: current == nil ? "ellipsis.circle" : "note.text")
                 }
-                .menuIndicator(.hidden)
-                .buttonStyle(.plain)
-                .accessibilityLabel("Actions for \(name), \(timeLabel(entry.interval))")
-                .accessibilityIdentifier("visit-actions-\(visitID.uuidString)")
-            }
-            if allowsAttendance, let visit {
-                DayAttendanceCircle(visit: visit, state: dayAttendance, now: practice.now) {
-                    guard writesEnabled else { return }
-                    dayAttendance.press(visit, store: practice.store, now: practice.now) { _ in didEdit() }
+            } else {
+                if let previous { previousNoteControl(visitID: visitID, note: previous) }
+                if hasCurrentNote, let noteRequest { currentNoteControl(visitID: visitID, request: noteRequest) }
+                if hasMenu {
+                    visitActionsMenu(name: name, time: entry.interval, visitID: visitID, current: current,
+                                     noteRequest: noteRequest, correctRoster: correctRoster, planVisit: planVisit,
+                                     roster: roster, editVisit: editVisit, profileID: profileID,
+                                     canOpenProfile: canOpenProfile, links: links, actions: actions)
                 }
+                if hasAttendance, let visit { attendanceControl(visit) }
             }
         }
         .padding(.horizontal, 8)
@@ -901,7 +862,8 @@ struct DayView: View {
                 }
                 DayAttendancePanel(visit: visit, state: dayAttendance, store: practice.store, now: practice.now,
                     openClient: onOpenClient.map { open in { open($0, visitID) } },
-                    editVisit: editVisit, plannedAttendees: planVisit,
+                    editVisit: editVisit, plannedAttendees: correctRoster == nil ? planVisit : nil,
+                    correctRoster: correctRoster,
                     editNote: writesEnabled ? noteRequest.map { request in { openNote(request) } } : nil,
                     allowsAttendance: allowsAttendance)
                     .id(visitID)
@@ -920,12 +882,17 @@ struct DayView: View {
         }
     }
 
-    private func remainingCredit(for time: AppointmentTime, clientID: UUID, group: GroupRoster?) -> Int? {
+    private func remainingCredit(for time: AppointmentTime, clientID: UUID, group: GroupRoster?,
+                                 roster: PhoneAttendeeRosterState) -> Int? {
         guard tracksPayments, showsPracticeActions, let day = currentDay, let balances = day.balances else { return nil }
         let owner = group.flatMap { day.groupOwners[$0.id] }
         if group != nil, owner == nil { return nil }
         guard group != nil || !day.noChargeClientIDs.contains(clientID) else { return nil }
-        let remaining = balances.remainingQuarterUnits(clientID: clientID, group: group, ownerID: owner, duration: time.duration)
+        let additions = roster.dropIns.filter { !roster.away.contains($0.attendeeID) && !$0.usesOwnSessions }.count
+        let members = group?.members.filter { !roster.away.contains(.client($0.id)) }.count
+            ?? (roster.away.contains(.client(clientID)) ? 0 : 1)
+        let remaining = balances.remainingQuarterUnits(clientID: clientID, group: group, ownerID: owner,
+                                                       duration: time.duration, people: members + additions)
         return max(0, remaining ?? 0)
     }
 
@@ -1088,10 +1055,81 @@ struct DayView: View {
         }
     }
 
+    private func previousNoteControl(visitID: UUID, note: PreviousSessionNote) -> some View {
+        Button {
+            previousNote = PreviousNoteSheet(id: visitID, note: note)
+        } label: {
+            PhoneRowActionIcon(systemName: "clock.arrow.circlepath", tint: .secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Previous Visit Note")
+        .accessibilityIdentifier("previous-visit-note-\(visitID.uuidString)")
+    }
+
+    private func currentNoteControl(visitID: UUID, request: PhoneSessionNoteRequest) -> some View {
+        Button { openNote(request) } label: {
+            PhoneRowActionIcon(systemName: "note.text")
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Edit Note")
+        .accessibilityIdentifier("visit-note-\(visitID.uuidString)")
+    }
+
+    private func attendanceControl(_ visit: DayAttendanceVisit) -> some View {
+        DayAttendanceCircle(visit: visit, state: dayAttendance, now: practice.now) {
+            guard writesEnabled else { return }
+            dayAttendance.press(visit, store: practice.store, now: practice.now) { _ in didEdit() }
+        }
+    }
+
+    @ViewBuilder
+    private func visitActionsMenu<Actions: View>(name: String, time: Range<Date>, visitID: UUID, current: String?,
+                                                 noteRequest: PhoneSessionNoteRequest?, correctRoster: (() -> Void)?,
+                                                 planVisit: (() -> Void)?, roster: PhoneAttendeeRosterState,
+                                                 editVisit: (() -> Void)?, profileID: UUID?, canOpenProfile: Bool,
+                                                 links: [ClientReference], @ViewBuilder actions: () -> Actions) -> some View {
+        Menu {
+            if writesEnabled {
+                if let correctRoster {
+                    Button("Attendees", action: correctRoster)
+                } else if let planVisit {
+                    Button(roster.status == .disputed ? "Review Attendee Plan…" : "Attendees…", action: planVisit)
+                }
+                if let editVisit { Button("Edit Appointment…", action: editVisit) }
+            }
+            if writesEnabled, let noteRequest {
+                Button(current == nil ? "Add Note…" : "Edit Note…") { openNote(noteRequest) }
+            }
+            if canOpenProfile, let profileID {
+                Button("Open Client") { onOpenClient?(profileID, visitID) }
+            }
+            if !links.isEmpty {
+                Menu("Web Links", systemImage: "link") {
+                    ForEach(links) { reference in
+                        if case .web(let url) = reference.target {
+                            if url.scheme?.lowercased() == "https" {
+                                Link(reference.label, destination: url)
+                            } else {
+                                Button(reference.label) { webLinkAddress = url }
+                            }
+                        }
+                    }
+                }
+            }
+            if writesEnabled { actions() }
+        } label: {
+            PhoneRowActionIcon(systemName: "ellipsis.circle")
+        }
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .accessibilityLabel("Actions for \(name), \(timeLabel(time))")
+        .accessibilityIdentifier("visit-actions-\(visitID.uuidString)")
+    }
+
     private func entryLabel(_ name: String, time: Range<Date>, status: String? = nil,
                             isPaused: Bool = false, isRepeating: Bool = false, isLocked: Bool = false,
                             attendedCount: Int = 0, paymentDue: Bool = false, titleIcon: String? = nil,
-                            showsAttendanceMark: Bool = true, remainingCredit: Int? = nil) -> some View {
+                            showsAttendanceMark: Bool = true, remainingCredit: Int? = nil, singleLine: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if isRepeating { PhoneCalendarRepeatIcon() }
@@ -1101,8 +1139,10 @@ struct DayView: View {
             }
             .font(.headline)
             .foregroundStyle(isPaused ? .secondary : .primary)
+            .lineLimit(singleLine ? 1 : nil)
             visitTimeLabel(time, remainingCredit: remainingCredit)
                 .monospacedDigit().foregroundStyle(.secondary)
+                .lineLimit(singleLine ? 1 : nil)
             if let status {
                 Text(status)
                     .font(.subheadline)

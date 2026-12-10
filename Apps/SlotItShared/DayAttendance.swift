@@ -29,18 +29,22 @@ struct DayVisitBalances: Sendable {
     let sessions: [UUID: SessionBalance]
     let packages: [UUID: [GroupPackage: Int]]
 
-    func remainingQuarterUnits(clientID: UUID?, group: GroupRoster?, ownerID: UUID?, duration: Int?) -> Int? {
+    func remainingQuarterUnits(clientID: UUID?, group: GroupRoster?, ownerID: UUID?, duration: Int?,
+                               people: Int? = nil) -> Int? {
+        let headcount = max(1, people ?? group?.members.count ?? 1)
         if let group {
             guard let ownerID, let duration, (1...1440).contains(duration) else { return nil }
-            return 4 * GroupPackage.remainingSessions(duration: duration, headcount: group.members.count,
+            return 4 * GroupPackage.remainingSessions(duration: duration, headcount: headcount,
                                                       balances: packages[ownerID, default: [:]])
         }
         guard let clientID else { return nil }
         let legacy = sessions[clientID].flatMap { $0.purchased > 0 ? $0.remainingQuarterUnits : nil }
-        guard let duration, let balances = packages[clientID] else { return legacy }
-        let eligible = balances.filter { $0.key.duration == duration }
+        guard let duration, let balances = packages[clientID] else { return headcount <= 1 ? legacy : 0 }
+        let eligible = balances.filter { $0.key.duration == duration && $0.key.people >= headcount }
+        let packaged = 4 * eligible.values.reduce(0, +)
+        guard headcount <= 1 else { return packaged }
         guard !eligible.isEmpty else { return legacy }
-        return 4 * eligible.values.reduce(0, +) + max(0, legacy ?? 0)
+        return packaged + max(0, legacy ?? 0)
     }
 }
 
@@ -192,8 +196,18 @@ final class DayAttendanceState {
         if waitingForNoShow { recheck(store: store) }
     }
 
-    func press(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, onSave: (Saved) -> Void) {
+    func press(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, acceptsEveryone: Bool = false,
+               onSave: (Saved) -> Void) {
         guard canPress(visit, now: now) else { return }
+        if acceptsEveryone {
+            guard visit.recordedCount == nil, savedCount?.id != visit.id else { return }
+            open(visit, store: store, now: now)
+            if let preview, session?.review?.decision == nil {
+                commit(preview, visit: visit, store: store, onSave: onSave)
+            }
+            close()
+            return
+        }
         if opened?.id == visit.id {
             if let preview { commit(preview, visit: visit, store: store, onSave: onSave) }
             return
@@ -219,7 +233,7 @@ final class DayAttendanceState {
             return "checkmark.circle.fill"
         }
         if let count = count(for: visit) { return count > 0 ? "checkmark.circle" : "minus.circle" }
-        return visit.reviewsRoster && opened?.id != visit.id ? "ellipsis.circle" : "circle"
+        return "circle"
     }
 
     func label(for visit: DayAttendanceVisit) -> String {
@@ -490,16 +504,18 @@ struct DayAttendanceCircle: View {
     let visit: DayAttendanceVisit
     let state: DayAttendanceState
     let now: Date
+    var marksEveryone = false
     let action: () -> Void
 
     var body: some View {
-        let label = state.label(for: visit)
+        let label = marksEveryone && state.displayedCount(for: visit) == nil ? "Mark attended" : state.label(for: visit)
+        let symbol = marksEveryone && state.icon(for: visit) == "ellipsis.circle" ? "circle" : state.icon(for: visit)
         Button(action: action) {
             HStack(spacing: 3) {
                 if let count = state.displayedCount(for: visit), count > 1 {
                     Text(count.formatted()).font(.caption2.monospacedDigit())
                 }
-                Image(systemName: state.icon(for: visit)).font(.system(size: 19))
+                Image(systemName: symbol).font(.system(size: 19))
             }
                 #if os(iOS)
                 .frame(minWidth: 44, minHeight: 44)
@@ -526,6 +542,7 @@ struct DayAttendancePanel: View {
     var openClient: ((UUID) -> Void)?
     var editVisit: (() -> Void)?
     var plannedAttendees: (() -> Void)?
+    var correctRoster: (() -> Void)?
     var editNote: (() -> Void)?
     var allowsAttendance = true
     #if os(macOS)
@@ -683,6 +700,11 @@ struct DayAttendancePanel: View {
                 #if os(macOS)
                 .accessibilityHint(showsAttendeePicker ? "Closes the attendee picker" : "Opens the attendee picker")
                 #else
+                .accessibilityIdentifier("day.attendees")
+                #endif
+        } else if let correctRoster {
+            Button("Attendees") { correctRoster() }
+                #if os(iOS)
                 .accessibilityIdentifier("day.attendees")
                 #endif
         } else if let plannedAttendees {

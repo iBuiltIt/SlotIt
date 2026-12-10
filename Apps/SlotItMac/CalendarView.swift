@@ -633,9 +633,9 @@ struct CalendarView: View {
                            conflictedPlans: attendeePlans?.conflicts ?? [],
                            attendeePlansUnavailable: practice.attendeePlansFailed || attendeePlans == nil,
                            conflictIDs: conflictIDs, reviewConflict: { conflictReview = $0 },
-                           sessionsRemaining: practice.sessionsRemaining,
+                           sessionsRemaining: practice.sessionsRemaining, billedPeople: billedPeople,
                            groupOwnerID: practice.groupOwnerID,
-                           dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
+                           dropInNames: dropInNames, dropInNameList: dropInNameList, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
                            openAttendanceRoster: { attendanceRoster = $0 },
                            bookedStandingStarts: bookedStandingStarts,
                            proposals: proposals, clientReferences: practice.clientReferences,
@@ -1032,8 +1032,31 @@ struct CalendarView: View {
     private func dropInNames(_ id: UUID, roster: GroupRoster?) -> String? {
         let away = plannedAway(for: id) ?? []
         let people = dropIns(for: id, roster: roster).filter { !away.contains($0.attendeeID) }
-        guard !people.isEmpty else { return nil }
-        return people.map { practice.dropInName($0.person) }.joined(separator: ", ")
+        let names = people.map { practice.dropInName($0.person) }
+        guard !names.isEmpty else { return nil }
+        return names.joined(separator: ", ")
+    }
+
+    private func dropInNameList(_ id: UUID, roster: GroupRoster?, duration: Int) -> [String] {
+        let away = plannedAway(for: id) ?? []
+        let people = dropIns(for: id, roster: roster).filter { !away.contains($0.attendeeID) }
+        return people.map { dropIn in
+            let name = practice.dropInName(dropIn.person)
+            guard dropIn.usesOwnSessions, case .client(let clientID) = dropIn.person,
+                  !practice.noChargeClientIDs.contains(clientID),
+                  !practice.coversOnePerson(clientID: clientID, duration: duration) else { return name }
+            return "\(name) $!"
+        }
+    }
+
+    private func billedPeople(id: UUID, group: GroupRoster?, clientID: UUID) -> Int {
+        let roster = group ?? GroupRoster(id: clientID, members: [.init(id: clientID, name: "")])
+        let away = plannedAway(for: id) ?? []
+        let additions = dropIns(for: id, roster: roster).filter { !away.contains($0.attendeeID) && !$0.usesOwnSessions }
+        if let group {
+            return group.members.filter { !away.contains(.client($0.id)) }.count + additions.count
+        }
+        return (away.contains(.client(clientID)) ? 0 : 1) + additions.count
     }
 
     private func awayNames(_ id: UUID, roster: GroupRoster?) -> String? {
@@ -1096,9 +1119,11 @@ private struct DayTimeline: View {
     let attendeePlansUnavailable: Bool
     let conflictIDs: Set<UUID>
     let reviewConflict: (MacVisitConflictReview) -> Void
-    let sessionsRemaining: (UUID?, GroupRoster?, Int?) -> Int?
+    let sessionsRemaining: (UUID?, GroupRoster?, Int?, Int?) -> Int?
+    let billedPeople: (UUID, GroupRoster?, UUID) -> Int
     let groupOwnerID: (GroupRoster) -> UUID?
     let dropInNames: (UUID, GroupRoster?) -> String?
+    let dropInNameList: (UUID, GroupRoster?, Int) -> [String]
     let awayNames: (UUID, GroupRoster?) -> String?
     let openPlannedAttendees: (PlannedAttendeesTarget, StandingSlot?) -> Void
     let openAttendanceRoster: (Appointment) -> Void
@@ -1305,18 +1330,7 @@ private struct DayTimeline: View {
                                 .allowsHitTesting(false)
                                 .accessibilityHidden(true)
                         }
-                        if let expanded, let expandedVisit, let gap {
-                            attendancePanel(expandedVisit, card: expanded, now: now)
-                                .frame(width: max(0, width - 5))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
-                                    if dayAttendance.opened?.id == expanded.id, height > 0 {
-                                        measuredAttendancePanel = AttendancePanelMeasurement(visitID: expanded.id, height: height)
-                                    }
-                                }
-                                .offset(x: labelWidth, y: gap.panelTop)
-                                .zIndex(1)
-                        }
+
                     }
                 }
                 .frame(height: timelineHeight)
@@ -1606,6 +1620,12 @@ private struct DayTimeline: View {
         let slot = card.proposal?.slot ?? bookedStandingStarts[card.id]?.slot
         let canPlan = !card.isPaused && !conflictIDs.contains(card.id) && !conflictedPlans.contains(card.id) &&
             !attendeePlansUnavailable && PlannedAttendeesSheet.canOpen(for: visit.time, recurringSlot: slot, outcome: attendance[card.id])
+        let correctRoster: (() -> Void)? = if let appointment = card.appointment, !card.isPaused, !conflictIDs.contains(card.id),
+            AttendanceKind.attended.canRecord(for: visit.time, at: now) || attendance[card.id] != nil {
+            { openAttendanceRoster(appointment) }
+        } else {
+            nil
+        }
         return VStack(alignment: .leading, spacing: 0) {
             if !allowsAttendance {
                 HStack {
@@ -1624,7 +1644,8 @@ private struct DayTimeline: View {
                         else { edit(appointment) }
                     }
                 } : nil,
-                plannedAttendees: canPlan ? { openPlannedAttendees(visit.target, slot) } : nil,
+                plannedAttendees: correctRoster == nil && canPlan ? { openPlannedAttendees(visit.target, slot) } : nil,
+                correctRoster: correctRoster,
                 editNote: sessionNotes != nil && canEditNote(for: card) ? { openNote(noteRequest(for: card)) } : nil,
                 allowsAttendance: allowsAttendance, macPractice: practice)
         }
@@ -1642,8 +1663,8 @@ private struct DayTimeline: View {
                 noteButtons(for: card)
                 if appointment.group == nil { referenceButtons(for: card.client.id) }
                 if let visit = attendanceVisit(for: card) {
-                    DayAttendanceCircle(visit: visit, state: dayAttendance, now: now) {
-                        dayAttendance.press(visit, store: practice.store, now: .now) {
+                    DayAttendanceCircle(visit: visit, state: dayAttendance, now: now, marksEveryone: true) {
+                        dayAttendance.press(visit, store: practice.store, now: .now, acceptsEveryone: true) {
                             practice.showSavedDayAttendance($0, target: visit.target)
                         }
                     }
@@ -1676,12 +1697,7 @@ private struct DayTimeline: View {
         let canOpenEditor = !scheduleConflict && outcome == nil &&
             (canEdit || repeats || card.isPaused || appointment.time.start > .now)
         let canDelete = !scheduleConflict && (outcome == nil || repeats)
-        let select = {
-            selectedID = card.id
-            if let visit = dayVisit(for: card) {
-                dayAttendance.toggle(visit, store: practice.store, now: .now, allowsAttendance: attendanceVisit(for: card) != nil)
-            }
-        }
+        let select = { selectedID = card.id }
         let blackoutVisit = card.proposal.map(BlackoutVisit.proposal) ?? .booking(appointment)
         let editDate = {
             selectedID = card.id
@@ -1733,28 +1749,21 @@ private struct DayTimeline: View {
         .accessibilityAddTraits(selectedID == card.id ? .isSelected : [])
         .accessibilityAction { select() }
         .accessibilityActions {
-            Button(dayAttendance.opened?.id == card.id ? "Close Visit Details" : "Open Visit Details", action: select)
-            noteAction(for: card)
-            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button("Edit Appointment", action: editDate) }
-            if canDelete { Button(removalTitle(for: card), action: remove) }
+            visitMenu(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome,
+                      canOpenEditor: canOpenEditor, editDate: editDate, remove: remove, canDelete: canDelete)
         }
         .contextMenu {
-            noteAction(for: card)
-            visitActions(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome)
-            if canOpenEditor { Button("Edit Appointment…", action: editDate) }
-            Divider()
-            Button(removalTitle(for: card), role: .destructive, action: remove)
-                .disabled(!canDelete)
+            visitMenu(for: card, appointment: appointment, confirmed: confirmed, outcome: outcome,
+                      canOpenEditor: canOpenEditor, editDate: editDate, remove: remove, canDelete: canDelete)
         }
         .help(bookingHelp(for: card, canEdit: canOpenEditor, canDrag: canEdit))
     }
 
     private func bookingHelp(for card: Card, canEdit: Bool, canDrag: Bool) -> String {
-        if conflictIDs.contains(card.id) { return "Click to open visit details. Double-click or press Return to review the booking conflict." }
-        let actions = if canDrag { "Click to open visit details. Double-click to edit, or drag to move." }
-            else if canEdit { "Click to open visit details. Double-click to edit." }
-            else { "Click to open visit details." }
+        if conflictIDs.contains(card.id) { return "Double-click or press Return to review the booking conflict." }
+        let actions = if canDrag { "Double-click to edit, or drag to move." }
+            else if canEdit { "Double-click to edit." }
+            else { "" }
         return isRepeating(card) ? "Repeating appointment. \(actions)" : actions
     }
 
@@ -1864,6 +1873,47 @@ private struct DayTimeline: View {
     }
 
     @ViewBuilder
+    private func visitMenu(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?,
+                           canOpenEditor: Bool, editDate: @escaping () -> Void, remove: @escaping () -> Void,
+                           canDelete: Bool) -> some View {
+        attendeeMenuItem(for: card, appointment: appointment, outcome: outcome)
+        if canOpenEditor { Button("Edit Appointment…", action: editDate) }
+        noteAction(for: card)
+        let clientID: UUID? = appointment.group.map { groupOwnerID($0) } ?? appointment.client.id
+        if let clientID {
+            Button("Open Client") { openVisitClient(clientID, card.id) }
+        }
+        if !card.isPaused && !conflictIDs.contains(card.id) {
+            if let visit = card.proposal, card.proposalIssue == nil {
+                Button { lockOccurrence(visit) } label: { Label("Lock Time", systemImage: "lock") }
+            } else if card.proposal == nil {
+                confirmationAction(for: appointment, confirm: !confirmed)
+            }
+        }
+        visitReviewActions(for: card)
+        Divider()
+        Button(removalTitle(for: card), role: .destructive, action: remove)
+            .disabled(!canDelete)
+    }
+
+    @ViewBuilder
+    private func attendeeMenuItem(for card: Card, appointment: Appointment, outcome: VisitAttendance?) -> some View {
+        let conflict = conflictIDs.contains(card.id) || conflictedPlans.contains(card.id)
+        if !card.isPaused, !conflict {
+            if let visit = card.proposal {
+                Button("Attendees…") { openPlannedAttendees(.proposal(visit), visit.slot) }
+            } else if AttendanceKind.attended.canRecord(for: appointment.time, at: .now) {
+                Button("Attendees") { openAttendanceRoster(appointment) }
+            } else if let slot = bookedStandingStarts[appointment.id]?.slot,
+                      PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot, outcome: outcome) {
+                Button("Attendees…") { openPlannedAttendees(.booking(appointment), slot) }
+            } else if PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: nil, outcome: outcome) {
+                Button("Attendees…") { openPlannedAttendees(.booking(appointment), nil) }
+            }
+        }
+    }
+
+    @ViewBuilder
     private func visitActions(for card: Card, appointment: Appointment, confirmed: Bool, outcome: VisitAttendance?) -> some View {
         let scheduleConflict = conflictIDs.contains(card.id)
         let attendeeConflict = conflictedPlans.contains(card.id)
@@ -1906,7 +1956,9 @@ private struct DayTimeline: View {
                       outcome.status != .needsReview && outcome.status != .paymentConflict {
                 Button("Clear Attendance…") { openGroupAttendance(appointment, .attendance) }
             } else if !soloAttendanceTrial.isScoped && ordinaryAttendance {
-                attendanceActions(for: appointment)
+                if tracksPayments, attendance[appointment.id]?.hasPaymentIssue == true {
+                    Button("Review Payment…") { reviewPayment(appointment) }
+                }
             } else if tracksPayments && !soloAttendanceTrial.isScoped && !card.isPaused &&
                         outcome?.hasPaymentIssue == true {
                 Button("Review Payment…") { reviewPayment(appointment) }
@@ -1993,15 +2045,10 @@ private struct DayTimeline: View {
         }
     }
 
-    private func attendanceActions(for appointment: Appointment) -> some View {
-        visitAttendanceActions(for: appointment, outcome: attendance[appointment.id],
-                               hasAttendeePlan: plannedVisitIDs.contains(appointment.id),
-                               hasSharedOutcome: sharedAttendanceIDs.contains(appointment.id),
-                               hasSoloOutcome: legacySoloAttendanceIDs.contains(appointment.id),
-                               corrections: { attendanceCorrections(appointment) },
-                               record: { recordAttendance($0, appointment) },
-                               openGroup: { openGroupAttendance(appointment, $0) }, correct: correctAttendance,
-                               reviewPayment: { reviewPayment(appointment) }, prefersEditor: true)
+    private func dropInLabel(for card: Card) -> String? {
+        let names = dropInNameList(card.id, card.roster, card.time.duration)
+        guard !names.isEmpty else { return nil }
+        return "Drop-in: \(names.joined(separator: ", "))"
     }
 
     private func bookingStatusLabels(for card: Card, outcome: VisitAttendance?) -> [String] {
@@ -2018,7 +2065,7 @@ private struct DayTimeline: View {
             default: outcome.status.rawValue
             }
         } else {
-            dropInNames(card.id, card.roster).map { "Drop-in: \($0)" }
+            dropInLabel(for: card)
         }
         let plan = conflictedPlans.contains(card.id) ? "Attendee plan needs review" : nil
         let moveReview = attendanceMoveReviews.contains(card.id) ? "Moved visit needs review" : nil
@@ -2033,7 +2080,8 @@ private struct DayTimeline: View {
             cardDetails(name: card.name, status: bookingStatusLabels(for: card, outcome: outcome), time: card.time,
                         compact: compact, locked: confirmed, attendedCount: showsAttendanceMark ? outcome?.attendedCount ?? 0 : 0,
                         paymentDue: tracksPayments && outcome?.hasPaymentIssue == true,
-                        away: outcome == nil ? awayNames(card.id, card.roster) : nil)
+                        away: outcome == nil ? awayNames(card.id, card.roster) : nil,
+                        dropIns: dropInNameList(card.id, card.roster, card.time.duration))
             Spacer(minLength: 0)
             if let remaining {
                 Text("\(sessionCountText(remaining)) left")
@@ -2082,7 +2130,7 @@ private struct DayTimeline: View {
     }
 
     private func remaining(for card: Card) -> Int? {
-        sessionsRemaining(card.client.id, card.group, card.time.duration)
+        sessionsRemaining(card.client.id, card.group, card.time.duration, billedPeople(card.id, card.group, card.client.id))
     }
 
     private func balanceTint(_ remaining: Int?, tint: NSColor) -> Color {
@@ -2093,11 +2141,12 @@ private struct DayTimeline: View {
     }
 
     private func cardDetails(name: String, status: [String], time: AppointmentTime, compact: Bool,
-                             locked: Bool, attendedCount: Int, paymentDue: Bool, away: String?) -> some View {
+                             locked: Bool, attendedCount: Int, paymentDue: Bool, away: String?,
+                             dropIns: [String] = []) -> some View {
         ViewThatFits(in: .horizontal) {
             if compact && away == nil {
                 HStack(spacing: 8) {
-                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue)
+                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue, dropIns: dropIns)
                     cardStatus(status)
                     Text(timeRange(time)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -2105,7 +2154,7 @@ private struct DayTimeline: View {
             }
             VStack(alignment: .leading, spacing: 1) {
                 HStack(spacing: 8) {
-                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue)
+                    cardTitle(name, locked: locked, attendedCount: attendedCount, paymentDue: paymentDue, dropIns: dropIns)
                     cardStatus(status)
                 }
                 HStack(spacing: 8) {
@@ -2119,9 +2168,17 @@ private struct DayTimeline: View {
         }
     }
 
-    private func cardTitle(_ name: String, locked: Bool, attendedCount: Int, paymentDue: Bool) -> some View {
+    private func cardTitle(_ name: String, locked: Bool, attendedCount: Int, paymentDue: Bool,
+                           dropIns: [String] = []) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
             Text(name).font(.callout.weight(.semibold))
+            if !dropIns.isEmpty {
+                Text("+\(dropIns.count)")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .help(dropIns.joined(separator: "\n"))
+                    .accessibilityLabel("\(dropIns.count) more: \(dropIns.joined(separator: ", "))")
+            }
             if locked {
                 VisitLockIndicator.inline
                     .fixedSize()

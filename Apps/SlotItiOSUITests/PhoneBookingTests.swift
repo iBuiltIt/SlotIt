@@ -501,10 +501,11 @@ final class PhoneBookingTests: XCTestCase {
         let actions = element("history-visit-actions-\(id)", in: app)
         XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
         actions.tap()
-        let attendance = labelled("Attendance", in: app)
+        let attendance = labelled("Attendees", in: app)
         XCTAssertTrue(attendance.waitForExistence(timeout: 5), app.debugDescription)
         attendance.tap()
-        let saveAttendance = element("save-group-attendance", in: app)
+        app.switches["Attendance recorded"].tap()
+        let saveAttendance = app.buttons["Save"]
         XCTAssertTrue(saveAttendance.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(saveAttendance.wait(for: \.isEnabled, toEqual: true, timeout: 10), app.debugDescription)
         keepScreenshot(app, named: "Pair attendance and charges")
@@ -513,7 +514,7 @@ final class PhoneBookingTests: XCTestCase {
         actions.tap()
         XCTAssertTrue(labelled("Review Payment", in: app).waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(labelled("Attendees", in: app).exists)
-        XCTAssertFalse(labelled("Record Attendance…", in: app).exists)
+        XCTAssertFalse(labelled("Attendance", in: app).exists)
     }
 
     @MainActor
@@ -1288,8 +1289,10 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(actions.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(filter.label.contains("Needs Attention"), filter.label)
         actions.tap()
-        labelled("Attendance", in: app).tap()
-        saveNoShow(in: app)
+        labelled("Attendees", in: app).tap()
+        app.switches["Attendance recorded"].tap()
+        app.switches["Avery Example"].tap()
+        app.buttons["Save"].tap()
         XCTAssertTrue(labelled("No sessions need attention", in: app).waitForExistence(timeout: 8))
         XCTAssertTrue(filter.label.contains("Needs Attention"), filter.label)
 
@@ -1384,8 +1387,10 @@ final class PhoneBookingTests: XCTestCase {
 
         let secondActions = element("history-visit-actions-\(second)", in: app)
         secondActions.tap()
-        labelled("Attendance", in: app).tap()
-        saveNoShow(in: app)
+        labelled("Attendees", in: app).tap()
+        app.switches["Attendance recorded"].tap()
+        app.switches["Avery Example"].tap()
+        app.buttons["Save"].tap()
         XCTAssertTrue(labelled("No sessions need attention", in: app).waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(element("session-log-filter", in: app).label.contains("Needs Attention"))
         element("session-log-filter", in: app).tap()
@@ -1929,7 +1934,7 @@ final class PhoneBookingTests: XCTestCase {
         let originalLabel = visit.label
         let id = String(visitID.dropFirst("day.visit.".count))
         element("visit-actions-\(id)", in: app).tap()
-        labelled("Edit Visit…", in: app).tap()
+        labelled("Edit Appointment…", in: app).tap()
         let duration = app.textFields["standing.duration"]
         XCTAssertTrue(duration.waitForExistence(timeout: 5))
         duration.tap()
@@ -1967,7 +1972,7 @@ final class PhoneBookingTests: XCTestCase {
         XCTAssertTrue(labelledVisit("day.visit.\(keptID)", containing: "Time locked", in: app).waitForExistence(timeout: 5))
 
         keptActions.tap()
-        labelled("Edit Visit…", in: app).tap()
+        labelled("Edit Appointment…", in: app).tap()
         let picker = element("standing.repeat", in: app)
         XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
         picker.tap()
@@ -2041,7 +2046,7 @@ final class PhoneBookingTests: XCTestCase {
     private func openKeepVisitReview(_ actions: XCUIElement, in app: XCUIApplication) {
         XCTAssertTrue(actions.waitForExistence(timeout: 8))
         actions.tap()
-        labelled("Edit Visit…", in: app).tap()
+        labelled("Edit Appointment…", in: app).tap()
         let scope = element("standing.scope", in: app)
         XCTAssertTrue(scope.waitForExistence(timeout: 8), app.debugDescription)
         XCTAssertTrue(scope.label.contains("This Visit") || (scope.value as? String) == "This Visit", app.debugDescription)
@@ -2477,8 +2482,7 @@ extension PhoneBookingTests {
         XCTAssertTrue(record.isEnabled, app.debugDescription)
         record.tap()
         XCTAssertTrue(record.waitForNonExistence(timeout: 8), app.debugDescription)
-        let recorded = labelled("Purchase recorded. Review the available credit for this visit.", in: app)
-        XCTAssertTrue(recorded.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(app.navigationBars["Review Payment"].waitForNonExistence(timeout: 8), app.debugDescription)
     }
 
     @MainActor

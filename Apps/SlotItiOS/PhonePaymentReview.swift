@@ -86,7 +86,10 @@ struct PhonePaymentReview: View {
             switch sheet.content {
             case .purchase(let source):
                 PhonePaymentPurchaseEditor(practice: practice, appointment: appointment, source: source, onPurchaseEdit: onPurchaseEdit,
-                                           didSave: changed, reviewChanged: reload)
+                                           didSave: { message in
+                                               if case .record(let line, _) = source { applyPurchasedSession(line, fallback: message) }
+                                               else { changed(message) }
+                                           }, reviewChanged: reload)
             case .payer(let line):
                 PhonePaymentPayerEditor(practice: practice, line: line, profiles: snapshot?.profiles ?? [],
                                         didSave: changed, reviewChanged: reload)
@@ -242,6 +245,39 @@ struct PhonePaymentReview: View {
             } else {
                 self.error = phonePaymentError(error)
             }
+        }
+    }
+
+    private func applyPurchasedSession(_ line: VisitPaymentLine, fallback: String) {
+        didSave()
+        do {
+            let updated = try practice.store.reviewVisitPayment(for: appointment)
+            guard let current = updated.first(where: { $0.account == line.account && $0.isHost == line.isHost }),
+                  let settlement = current.settlement else {
+                reload(message: fallback)
+                return
+            }
+            switch settlement {
+            case .solo(let preview):
+                try practice.store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
+                    replacement: preview.replacement, note: "Applied prepaid session", expectedBookingHeads: preview.bookingHeads,
+                    expectedImpact: preview.impact, id: UUID())
+            case .shared(let session, let preview):
+                if case .review = try practice.store.saveGroupAttendance(preview, in: session, id: UUID()) {
+                    reload(message: "The available sessions changed. Review the updated payment.")
+                    return
+                }
+            case .overage(let preview):
+                try practice.store.saveGroupOverages(preview)
+            }
+            let after = try practice.store.reviewVisitPayment(for: appointment)
+            if after.allSatisfy({ $0.status != .needsPayment && $0.status != .overage }) {
+                dismiss()
+            } else {
+                changed("Purchase recorded and 1 session applied to this visit.")
+            }
+        } catch {
+            reload(message: fallback)
         }
     }
 
