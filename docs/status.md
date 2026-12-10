@@ -4,6 +4,27 @@ Updated 2026-12-09.
 
 ## Current focus
 
+- **Attendees** stays available after attendance is saved, on the Mac and
+  the iPhone, in Day and in History. The booked person is a toggle. Turning
+  **Attendance recorded** off and saving clears the outcome and returns the
+  session. Other Attendees stays hidden until attendance is recorded. Saving
+  a different roster changes only that date and applies the session that
+  fits. The store test replaced Stefan with Jack, returned the session, and
+  left the visit needing payment, then cleared it. `./run-test.sh` and
+  `./iphone-test.sh` built and opened the apps. A screen walkthrough is
+  still open.
+- The session list on Mac and iPhone keeps the **…** menu and uses one
+  order: **Attendance**, **Review Payment**, conflict reviews, schedule
+  actions, **Add Note** or **Edit Note**, then **Sleep Until** or **Wake
+  Now**. Items appear only when they apply. **Charge Details** and **Show
+  in Calendar** are no longer in the menu. **Attendance** opens a dialog
+  titled **Attendance**. A **$** on a charged row, and on a scheduled row
+  with an expected charge, opens the charge breakdown. It is separate from
+  the **$!** payment-due mark. On Mac, hovering **Yes** under **Charged**
+  still shows that breakdown, and double-clicking a row opens the day. On
+  iPhone, tapping the row still opens the day. `./run-test.sh` and
+  `./iphone-test.sh` built and opened the apps. A screen walkthrough of
+  the menu and the **$** is still open.
 - Calendar and Overview share one client filter on Mac and iPhone. The
   filter button lists active clients. Selected names turn blue, and search
   narrows that list by name or nickname. Closing the list limits Day, Week,

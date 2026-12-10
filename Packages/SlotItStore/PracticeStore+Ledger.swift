@@ -934,33 +934,41 @@ extension PracticeStore {
         let note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !note.isEmpty else { throw AttendanceError.invalidEntry }
         try db.write { db in
-            let snapshot = try ledgerSnapshot(db)
-            if let saved = snapshot.byID[id] {
-                guard case .outcome(let outcome) = saved.fact, outcome.appointmentID == appointmentID,
-                      outcome.reviewedMoveClear == nil, outcome.reviewedPaidMove == nil,
-                      outcome.predecessors == expectedHeads, outcome.note == note,
-                      outcome.decision.map({ decision in replacement.map { matches(decision, input: $0) } ?? false })
-                          ?? (replacement == nil)
-                else { throw AttendanceError.invalidEntry }
-                return
-            }
-            let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
-            try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
-            if try PracticeSoloAttendanceConflictSync.holdsOrdinaryCorrection(for: appointmentID,
-                heads: snapshot.outcomes[appointmentID]?.headIDs ?? [], in: db) {
-                throw AttendanceError.outcomeNeedsReview
-            }
-            let impact = try correctionImpact(booking: booking, expectedHeads: expectedHeads,
-                                              replacement: replacement, snapshot: snapshot)
-            if let expectedImpact, impact != expectedImpact { throw AttendanceError.outcomeChanged }
-            let reuse = try snapshot.groupAssignmentReuse(for: impact.proposed, appointmentID: appointmentID, id: id, clientID: booking.clientID)
-            let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
-                                      predecessors: expectedHeads, note: note,
-                                      refundContext: snapshot.debitContext(for: impact.proposed, clientID: booking.clientID),
-                                      observedBookingHeads: observedBookingHeads(for: impact.proposed, booking: booking),
-                                      reviewedMoveClear: nil, groupAssignmentReuse: reuse)
-            try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
+            try applyAttendanceCorrection(appointmentID: appointmentID, expectedHeads: expectedHeads, replacement: replacement,
+                                          note: note, expectedBookingHeads: expectedBookingHeads, expectedImpact: expectedImpact,
+                                          id: id, in: db)
         }
+    }
+
+    func applyAttendanceCorrection(appointmentID: UUID, expectedHeads: Set<UUID>, replacement: AttendanceInput?, note: String,
+                                   expectedBookingHeads: Set<UUID>? = nil, expectedImpact: AttendanceImpact? = nil,
+                                   id: UUID = UUID(), in db: Database) throws {
+        let snapshot = try ledgerSnapshot(db)
+        if let saved = snapshot.byID[id] {
+            guard case .outcome(let outcome) = saved.fact, outcome.appointmentID == appointmentID,
+                  outcome.reviewedMoveClear == nil, outcome.reviewedPaidMove == nil,
+                  outcome.predecessors == expectedHeads, outcome.note == note,
+                  outcome.decision.map({ decision in replacement.map { matches(decision, input: $0) } ?? false })
+                      ?? (replacement == nil)
+            else { throw AttendanceError.invalidEntry }
+            return
+        }
+        let booking = try ledgerBooking(appointmentID, expectedHeads: expectedBookingHeads, in: db)
+        try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
+        if try PracticeSoloAttendanceConflictSync.holdsOrdinaryCorrection(for: appointmentID,
+            heads: snapshot.outcomes[appointmentID]?.headIDs ?? [], in: db) {
+            throw AttendanceError.outcomeNeedsReview
+        }
+        let impact = try correctionImpact(booking: booking, expectedHeads: expectedHeads,
+                                          replacement: replacement, snapshot: snapshot)
+        if let expectedImpact, impact != expectedImpact { throw AttendanceError.outcomeChanged }
+        let reuse = try snapshot.groupAssignmentReuse(for: impact.proposed, appointmentID: appointmentID, id: id, clientID: booking.clientID)
+        let op = OutcomeOperation(appointmentID: appointmentID, decision: impact.proposed,
+                                  predecessors: expectedHeads, note: note,
+                                  refundContext: snapshot.debitContext(for: impact.proposed, clientID: booking.clientID),
+                                  observedBookingHeads: observedBookingHeads(for: impact.proposed, booking: booking),
+                                  reviewedMoveClear: nil, groupAssignmentReuse: reuse)
+        try LedgerRecords.append(LedgerEntry(id: id, clientID: booking.clientID, recordedAt: now(), fact: .outcome(op)), in: db)
     }
 
     public func resolveAttendance(appointmentID: UUID, expectedHeads: Set<UUID>, choosing selectedID: UUID,

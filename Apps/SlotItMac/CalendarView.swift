@@ -225,6 +225,7 @@ struct CalendarView: View {
     @State private var holdRetry = 0
     @State private var holdsFailed = false
     @State private var groupAttendance: GroupAttendanceSheet?
+    @State private var attendanceRoster: Appointment?
     @State private var paymentAppointment: Appointment?
     @State private var noteRequest: SessionNoteRequest?
     @State private var sessionNotes: CalendarSessionNotes?
@@ -420,6 +421,11 @@ struct CalendarView: View {
         }
         .task(id: BookedStartsQuery(appointments: dayAppointments, slots: practice.standingSlots)) {
             await loadBookedStandingStarts(for: dayAppointments)
+        }
+        .sheet(item: $attendanceRoster) { appointment in
+            AttendanceRosterEditor(store: practice.store, appointment: appointment) {
+                practice.refreshPackageBalances()
+            }
         }
         .sheet(item: $groupAttendance) { sheet in
             GroupAttendanceEditor(practice: practice, session: sheet.session, mode: sheet.mode, recordSolo: sheet.recordSolo)
@@ -630,6 +636,7 @@ struct CalendarView: View {
                            sessionsRemaining: practice.sessionsRemaining,
                            groupOwnerID: practice.groupOwnerID,
                            dropInNames: dropInNames, awayNames: awayNames, openPlannedAttendees: openPlannedAttendees,
+                           openAttendanceRoster: { attendanceRoster = $0 },
                            bookedStandingStarts: bookedStandingStarts,
                            proposals: proposals, clientReferences: practice.clientReferences,
                            sessionNotes: sessionNotes, openNote: { noteRequest = $0 },
@@ -1094,6 +1101,7 @@ private struct DayTimeline: View {
     let dropInNames: (UUID, GroupRoster?) -> String?
     let awayNames: (UUID, GroupRoster?) -> String?
     let openPlannedAttendees: (PlannedAttendeesTarget, StandingSlot?) -> Void
+    let openAttendanceRoster: (Appointment) -> Void
     let bookedStandingStarts: [UUID: StandingBookingStart]
     let proposals: [StandingBookingPreview]
     let clientReferences: [UUID: [ClientReference]]
@@ -1905,7 +1913,9 @@ private struct DayTimeline: View {
             }
             let recurringSlot = bookedStandingStarts[appointment.id]?.slot
             if !card.isPaused && !scheduleConflict {
-                if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
+                if AttendanceKind.attended.canRecord(for: appointment.time, at: .now) {
+                    Button("Attendees") { openAttendanceRoster(appointment) }
+                } else if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: recurringSlot, outcome: outcome) {
                     Button("Attendees…") { openPlannedAttendees(.booking(appointment), recurringSlot) }
                 }
                 confirmationAction(for: appointment, confirm: !confirmed)
@@ -2380,7 +2390,7 @@ func visitAttendanceActions(for appointment: Appointment, outcome: VisitAttendan
     }
 }
 
-private func attendanceCorrectionLabel(_ preview: AttendanceCorrectionPreview) -> String {
+func attendanceCorrectionLabel(_ preview: AttendanceCorrectionPreview) -> String {
     let action: String
     if preview.replacement != nil {
         action = "Change to Attended"

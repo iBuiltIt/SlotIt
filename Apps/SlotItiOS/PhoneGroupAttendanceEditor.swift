@@ -9,6 +9,7 @@ struct PhoneGroupAttendanceEditor: View {
     var startWithDropIn = false
     var onReviewRoster: (() -> Void)?
     var allowsClearingAttendance = true
+    var presentationTitle: String? = nil
     var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
@@ -108,9 +109,10 @@ struct PhoneGroupAttendanceEditor: View {
         }
     }
 
-    private var title: LocalizedStringKey {
+    private var title: String {
         if reviewingPayment { return "Review Payment" }
         if context?.session.requiresClearingOverlappingBooking == true { return "Clear Attendance" }
+        if let presentationTitle { return presentationTitle }
         return context?.isCorrection == true ? "Edit Attendance" : "Record Attendance"
     }
 

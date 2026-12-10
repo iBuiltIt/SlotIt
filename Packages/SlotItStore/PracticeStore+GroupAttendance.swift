@@ -166,55 +166,119 @@ extension PracticeStore {
     public func saveGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,
                                     id: UUID = UUID()) throws -> GroupAttendanceSaveResult {
         try db.write { db in
-            let snapshot = try ledgerSnapshot(db)
-            let operation = preview.operation
-            guard operation.appointmentID == session.id else { throw AttendanceError.invalidEntry }
-            if let prior = snapshot.byID[id] {
-                guard prior.clientID == nil, case .groupAttendance(let saved) = prior.fact,
-                      saved == storedGroupOperation(operation, for: session, bookingHeads: saved.bookingHeads),
-                      let review = snapshot.groupAttendance.reviews[session.id] else { throw AttendanceError.invalidEntry }
-                return .recorded(review)
-            }
-            let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
-            guard live == session else { throw AttendanceError.outcomeChanged }
-            if hasUnrecordedOutcome(session.id, ledger: snapshot) {
-                try requireCertainRecurringAttendees(for: live, in: db)
-                try requireAvailableForAttendance(live.appointment.time, in: db)
-            }
-            let current = try groupAttendancePreview(operation.decision?.attendeeIDs,
-                                                     guestCount: operation.decision?.guestCount ?? 0,
-                                                     useSmallerPackage: preview.useSmallerPackage, in: live,
-                                                     snapshot: snapshot, appliesPrepaidSession: preview.appliesPrepaidSession,
-                                                     appliesPersonalSessionFor: preview.appliesPersonalSessionFor,
-                                                     additionalOwnSessions: preview.additionalOwnSessions,
-                                                     selfChargingMembers: preview.selfChargingMembers,
-                                                     selfChargingDropIns: preview.selfChargingDropIns,
-                                                     reassignPayerTo: preview.reassignPayerTo,
-                                                     recordedChoiceID: preview.recordedChoiceID, db: db)
-            guard current == preview, !preview.appliesPrepaidSession || current.selectedPackage != nil,
-                  preview.appliesPersonalSessionFor == nil || current.appliesAvailablePersonalSession
-            else { return .review(current) }
-            if let review = live.review, !review.needsReview, review.decision == operation.decision {
-                return .recorded(review)
-            }
-
-            var heads = live.bookingHeads
-            if let visit = live.standingVisit {
-                _ = try commit(visit, requireSelectedTime: true, in: db)
-                guard let booking = try bookingStates(in: db).first(where: { $0.id == visit.id }) else {
-                    throw AttendanceError.appointmentNotEligible
-                }
-                heads = booking.headIDs
-            }
-            let recorded = storedGroupOperation(operation, for: session, bookingHeads: heads)
-            let entry = LedgerEntry(id: id, clientID: nil, recordedAt: now(), fact: .groupAttendance(recorded))
-            try validateLedgerEntry(entry, in: db)
-            try validateDependencies(entry, with: snapshot.byID)
-            try LedgerRecords.append(entry, in: db)
-            guard let saved = try ledgerSnapshot(db).groupAttendance.reviews[session.id],
-                  saved.headIDs.contains(id), !saved.hasPendingOperations else { throw AttendanceError.outcomeChanged }
-            return .recorded(saved)
+            try applyGroupAttendance(preview, in: session, id: id, in: db)
         }
+    }
+
+    /// Replace who came to one saved visit. Turning attendance off clears it and returns the session.
+    /// An empty roster records a no-show. Adding someone changes only this date and applies the session that fits.
+    public func saveAttendanceRoster(for appointment: Appointment, present: Set<UUID>, guests: Int,
+                                     recording: Bool) throws {
+        guard guests >= 0 else { throw AttendanceError.invalidEntry }
+        try db.write { db in
+            let booking = try ledgerBooking(appointment.id, in: db)
+            guard booking.time == appointment.time, booking.clientID == appointment.client.id,
+                  booking.group == appointment.group else { throw AttendanceError.outcomeChanged }
+            var snapshot = try ledgerSnapshot(db)
+            if !recording {
+                try clearAttendanceRoster(booking, snapshot: snapshot, in: db)
+                return
+            }
+            let solo = snapshot.outcomes[booking.id]
+            let group = snapshot.groupAttendance.reviews[booking.id]
+            let hostOnly = present == [booking.clientID] && guests == 0 && booking.group == nil
+            let nobody = present.isEmpty && guests == 0
+            if group?.decision == nil, let decision = solo?.decision, booking.group == nil, hostOnly || nobody {
+                let kind: AttendanceKind = nobody ? .noShow : .attended
+                if decision.kind != kind {
+                    try applyAttendanceCorrection(appointmentID: booking.id, expectedHeads: solo?.headIDs ?? [],
+                                                  replacement: AttendanceInput(kind), note: "Corrected attendance", in: db)
+                }
+                return
+            }
+            if group?.decision == nil, solo?.decision != nil, booking.group == nil {
+                try applyAttendanceCorrection(appointmentID: booking.id, expectedHeads: solo?.headIDs ?? [],
+                                              replacement: nil, note: "Corrected attendance", in: db)
+                snapshot = try ledgerSnapshot(db)
+            }
+            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, allowsClearingOverlap: true, in: db)
+            let preview = try groupAttendancePreview(present, guestCount: guests, useSmallerPackage: nil, in: session,
+                                                     snapshot: snapshot, appliesPrepaidSession: false,
+                                                     additionalOwnSessions: [], db: db)
+            _ = try applyGroupAttendance(preview, in: session, id: UUID(), in: db)
+        }
+    }
+
+    private func clearAttendanceRoster(_ booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws {
+        if snapshot.groupAttendance.reviews[booking.id]?.decision != nil {
+            let appointment = try appointment(for: booking, in: db)
+            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, allowsClearingOverlap: true, in: db)
+            let preview = try groupAttendancePreview(nil, guestCount: 0, useSmallerPackage: nil, in: session,
+                                                     snapshot: snapshot, appliesPrepaidSession: false,
+                                                     additionalOwnSessions: [], db: db)
+            _ = try applyGroupAttendance(preview, in: session, id: UUID(), in: db)
+        } else if snapshot.outcomes[booking.id]?.decision != nil {
+            try applyAttendanceCorrection(appointmentID: booking.id, expectedHeads: snapshot.outcomes[booking.id]?.headIDs ?? [],
+                                          replacement: nil, note: "Cleared attendance", in: db)
+        }
+    }
+
+    private func appointment(for booking: BookingState, in db: Database) throws -> Appointment {
+        guard let time = booking.time else { throw AttendanceError.appointmentNotEligible }
+        return Appointment(id: booking.id, client: try Self.client(withID: booking.clientID, in: db),
+                           time: time, group: booking.group)
+    }
+
+    func applyGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,
+                              id: UUID, in db: Database) throws -> GroupAttendanceSaveResult {
+        let snapshot = try ledgerSnapshot(db)
+        let operation = preview.operation
+        guard operation.appointmentID == session.id else { throw AttendanceError.invalidEntry }
+        if let prior = snapshot.byID[id] {
+            guard prior.clientID == nil, case .groupAttendance(let saved) = prior.fact,
+                  saved == storedGroupOperation(operation, for: session, bookingHeads: saved.bookingHeads),
+                  let review = snapshot.groupAttendance.reviews[session.id] else { throw AttendanceError.invalidEntry }
+            return .recorded(review)
+        }
+        let live = try liveGroupAttendanceSession(session, snapshot: snapshot, in: db)
+        guard live == session else { throw AttendanceError.outcomeChanged }
+        if hasUnrecordedOutcome(session.id, ledger: snapshot) {
+            try requireCertainRecurringAttendees(for: live, in: db)
+            try requireAvailableForAttendance(live.appointment.time, in: db)
+        }
+        let current = try groupAttendancePreview(operation.decision?.attendeeIDs,
+                                                 guestCount: operation.decision?.guestCount ?? 0,
+                                                 useSmallerPackage: preview.useSmallerPackage, in: live,
+                                                 snapshot: snapshot, appliesPrepaidSession: preview.appliesPrepaidSession,
+                                                 appliesPersonalSessionFor: preview.appliesPersonalSessionFor,
+                                                 additionalOwnSessions: preview.additionalOwnSessions,
+                                                 selfChargingMembers: preview.selfChargingMembers,
+                                                 selfChargingDropIns: preview.selfChargingDropIns,
+                                                 reassignPayerTo: preview.reassignPayerTo,
+                                                 recordedChoiceID: preview.recordedChoiceID, db: db)
+        guard current == preview, !preview.appliesPrepaidSession || current.selectedPackage != nil,
+              preview.appliesPersonalSessionFor == nil || current.appliesAvailablePersonalSession
+        else { return .review(current) }
+        if let review = live.review, !review.needsReview, review.decision == operation.decision {
+            return .recorded(review)
+        }
+
+        var heads = live.bookingHeads
+        if let visit = live.standingVisit {
+            _ = try commit(visit, requireSelectedTime: true, in: db)
+            guard let booking = try bookingStates(in: db).first(where: { $0.id == visit.id }) else {
+                throw AttendanceError.appointmentNotEligible
+            }
+            heads = booking.headIDs
+        }
+        let recorded = storedGroupOperation(operation, for: session, bookingHeads: heads)
+        let entry = LedgerEntry(id: id, clientID: nil, recordedAt: now(), fact: .groupAttendance(recorded))
+        try validateLedgerEntry(entry, in: db)
+        try validateDependencies(entry, with: snapshot.byID)
+        try LedgerRecords.append(entry, in: db)
+        guard let saved = try ledgerSnapshot(db).groupAttendance.reviews[session.id],
+              saved.headIDs.contains(id), !saved.hasPendingOperations else { throw AttendanceError.outcomeChanged }
+        return .recorded(saved)
     }
 
     private func storedGroupOperation(_ operation: GroupAttendanceOperation, for session: GroupAttendanceSession,

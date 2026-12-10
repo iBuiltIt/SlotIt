@@ -144,13 +144,30 @@ entry after the revised material is in the generated edition.
   `ios-day-large-text.png`, keep the practice clock note and show the opening
   at the enlarged text size.
 - Mac and iPhone Client History chapters. Explain the repeat and lock icons
-  beside the date, the payment-due icon, and **… → Charge Details** for a
-  forecast or an actual charge. Describe the short recorded charge and the
-  note button on iPhone. Update `client-history.png` on Mac to show the
-  ellipsis, readable timing columns, and an unpaid visit with a payment icon
-  and a blank Charged cell. Update `ios-clients-history.png` to show a compact
-  payment-due entry with its date, start time, duration, and ellipsis. Keep
-  the Back and Forward controls that illustrate returning from Calendar.
+  beside the date, the payment-due icon, and the **$** that opens the charge
+  breakdown for a recorded charge or a scheduled forecast. The visit menu no
+  longer contains **Charge Details** or **Show in Calendar**. On iPhone,
+  tapping the row opens the day. On Mac, double-clicking the row does.
+  Describe the short recorded charge and the note button on iPhone. Update
+  `client-history.png` on Mac to show the ellipsis, the **$** beside a charged
+  visit, readable timing columns, and an unpaid visit with a payment icon and
+  a blank Charged cell. Update `ios-clients-history.png` to show a compact
+  payment-due entry with its date, start time, duration, ellipsis, and **$**
+  when a charge or forecast is visible. Keep the Back and Forward controls
+  that illustrate returning from Calendar.
+- Mac and iPhone Day, Client History, and Attendance chapters. **Attendees**
+  stays available after attendance is saved. The booked person is a toggle.
+  **Attendance recorded** clears the outcome and hides **Other Attendees**
+  until attendance is recorded again. Saving a different roster fixes that
+  date’s sessions. Update the attendance pictures that show a saved visit.
+- Mac and iPhone Client History, Attendance, and Follow-up chapters. The
+  session menu uses one order: **Attendance**, **Review Payment**, conflict
+  reviews, schedule actions, **Add Note** or **Edit Note**, then **Sleep
+  Until** or **Wake Now**. **Attendance** opens a dialog titled
+  **Attendance**. Unchecking everyone records a no-show. **Clear recorded
+  attendance** stays inside that dialog. Replace steps that say **Record
+  Attendance…**, **Edit Attendance…**, or **Clear attendance** in the
+  session menu.
 - Mac Client History, Day Calendar, Attendance, and Follow-up chapters.
   Refer to the History visit menu as the ellipsis wherever the steps refer
   to **Actions**. Keep the separate blackout editor’s **Actions** wording.

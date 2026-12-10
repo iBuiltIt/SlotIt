@@ -9,6 +9,7 @@ struct PhoneSoloAttendanceEditor: View {
     var trialAccess: SoloAttendanceTrialAccess? = nil
     var allowsOrdinaryNoShow = false
     var allowsClearingAttendance = true
+    var presentationTitle: String? = nil
     var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
@@ -72,6 +73,7 @@ struct PhoneSoloAttendanceEditor: View {
     private var accessIsAvailable: Bool { trialAccess?.isAvailable() ?? true }
     private var title: String {
         if session?.review.hasActiveCancellation == true { return "Review Cancellation Outcome" }
+        if let presentationTitle { return presentationTitle }
         return session?.review.decision == nil ? "Record Attendance" : "Edit Attendance"
     }
     private var wrapsTrialTitle: Bool { trialAccess != nil && dynamicType.isAccessibilitySize }

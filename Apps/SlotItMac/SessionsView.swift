@@ -152,6 +152,7 @@ struct SessionsView: View {
     @State private var loadFailed = false
     @State private var draft: BookingDraft?
     @State private var attendance: GroupAttendanceSession?
+    @State private var attendanceRoster: Appointment?
     @State private var conflictReview: MacVisitConflictReview?
     @State private var attendeePlans: DayAttendeePlans?
     @State private var attendeePlansUnavailable = true
@@ -163,6 +164,7 @@ struct SessionsView: View {
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var sleepRequest: SleepRequest?
     @State private var blackoutCancellation: BlackoutCancellation?
+    @State private var soloAttendance: SoloAttendanceChoice?
     @State private var error: String?
 
     private struct SleepRequest: Identifiable {
@@ -301,9 +303,18 @@ struct SessionsView: View {
                 try practice.cancelBlackoutBooking(request.appointment, expectedRevisionIDs: request.revisionIDs)
             }
         }
+        .sheet(item: $attendanceRoster, onDismiss: reload) { appointment in
+            AttendanceRosterEditor(store: practice.store, appointment: appointment, didSave: {})
+        }
         .sheet(item: $attendance, onDismiss: reload) { session in
-            GroupAttendanceEditor(practice: practice, session: session, mode: .attendance) { kind in
-                try practice.recordAttendance(kind, for: session.appointment)
+            GroupAttendanceEditor(practice: practice, session: session, mode: .attendance, heading: "Attendance") { kind in
+                recordAttendance(kind, for: session.appointment)
+            }
+        }
+        .sheet(item: $soloAttendance, onDismiss: reload) { choice in
+            SoloAttendanceSheet(choice: choice) { preview in
+                soloAttendance = nil
+                perform { try practice.correctAttendance(preview, id: UUID()) }
             }
         }
         .sheet(item: $conflictReview, onDismiss: reload) { $0.content(practice: practice) }
@@ -385,7 +396,7 @@ struct SessionsView: View {
 
     private func visitColumns(_ rows: [SessionVisit], width: CGFloat, asOf now: Date) -> some View {
         let showsChargeColumn = showsBilling && filter != .scheduled
-        let chargeWidth: CGFloat = 63
+        let chargeWidth: CGFloat = 88
         let actionsWidth: CGFloat = 36
         let dateWidth = max(96, ceil(fittedContentWidth(for: TextColumn.date.rawValue, rows: rows, asOf: now)) + 4)
         let startWidth = max(62, ceil(fittedContentWidth(for: TextColumn.start.rawValue, rows: rows, asOf: now)) + 4)
@@ -406,9 +417,12 @@ struct SessionsView: View {
                 }
             }
         }
-        .background(SessionColumnFitting { title in
+        .background(SessionColumnFitting(contentWidth: { title in
             fittedContentWidth(for: title, rows: rows, asOf: now)
-        })
+        }, onDoubleClick: { index in
+            guard rows.indices.contains(index) else { return }
+            openVisit(rows[index])
+        }))
     }
 
     @TableColumnBuilder<SessionVisit, Never>
@@ -430,6 +444,7 @@ struct SessionsView: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(([date] + (repeating ? ["Repeating appointment"] : []) +
                                  (locked ? [VisitLockIndicator.label] : [])).joined(separator: ", "))
+            .accessibilityAction(named: "Show in Calendar") { openVisit(row) }
         }
         .width(min: dateWidth, ideal: dateWidth, max: max(180, dateWidth))
         TableColumn(TextColumn.start.rawValue) { row in
@@ -459,6 +474,9 @@ struct SessionsView: View {
                 if PaymentDueIndicator.isDue(for: row, at: now) { PaymentDueIndicator() }
                 if !compact.isEmpty {
                     SessionCellText(compact, detail: status(for: row, asOf: now, includesIndicators: false))
+                }
+                if showsBilling && filter == .scheduled, let details = chargeDetails(for: row, asOf: now) {
+                    chargeButton(details, visitID: row.id)
                 }
                 if let text = row.note?.text {
                     SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
@@ -515,6 +533,7 @@ struct SessionsView: View {
                 var parts = textWidth > 0 ? [textWidth] : []
                 if PaymentDueIndicator.isDue(for: row, at: now) { parts.append(18) }
                 if row.note != nil { parts.append(SessionNoteButton.iconWidth) }
+                if showsBilling && filter == .scheduled, chargeDetails(for: row, asOf: now) != nil { parts.append(18) }
                 return parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * Self.statusSpacing
             default:
                 return textWidth
@@ -524,13 +543,46 @@ struct SessionsView: View {
 
     @ViewBuilder
     private func chargeCell(for row: SessionVisit, asOf now: Date) -> some View {
-        if !row.charges.isEmpty {
-            let detail = HistoryChargeDetails(visit: row, expected: false).lines.joined(separator: "\n")
-            Text("Yes").help(detail).accessibilityValue(detail)
-        } else if !categories(for: row, asOf: now).contains(.scheduled),
-                  !PaymentDueIndicator.isDue(for: row, at: now) {
-            SessionCellText("No")
+        let recorded = !row.charges.isEmpty
+            ? HistoryChargeDetails(visit: row, expected: false).lines.joined(separator: "\n") : nil
+        HStack(spacing: 6) {
+            if let recorded {
+                Text("Yes").help(recorded).accessibilityValue(recorded)
+            } else if !categories(for: row, asOf: now).contains(.scheduled),
+                      !PaymentDueIndicator.isDue(for: row, at: now) {
+                SessionCellText("No")
+            }
+            if let details = chargeDetails(for: row, asOf: now) {
+                chargeButton(details, visitID: row.id)
+            }
         }
+    }
+
+    private func chargeDetails(for row: SessionVisit, asOf now: Date) -> HistoryChargeDetails? {
+        guard showsBilling else { return nil }
+        let expected = categories(for: row, asOf: now).contains(.scheduled)
+        let charges = expected ? row.expectedCharges : row.charges
+        guard !charges.isEmpty else { return nil }
+        return HistoryChargeDetails(visit: row, expected: expected)
+    }
+
+    private func chargeButton(_ details: HistoryChargeDetails, visitID: UUID) -> some View {
+        Button {
+            chargeDetails = details
+        } label: {
+            Image(systemName: "dollarsign")
+                .font(.caption.weight(.semibold))
+                .accessibilityHidden(true)
+        }
+        .buttonStyle(.borderless)
+        .help(details.lines.joined(separator: "\n"))
+        .accessibilityLabel("Charge Details")
+        .accessibilityIdentifier("history-charge-\(visitID.uuidString)")
+    }
+
+    private func openVisit(_ row: SessionVisit) {
+        if case .booking(let booking) = row.source, let time = booking.time { openCalendar(row.id, time.start) }
+        else { openCalendar(row.id, row.time.start) }
     }
 
     private var emptyMessage: String {
@@ -642,96 +694,136 @@ struct SessionsView: View {
 
     @ViewBuilder
     private func actions(for row: SessionVisit, asOf now: Date) -> some View {
-        let attendeeConflict = attendeePlans?.conflicts.contains(row.id) == true
-        if showsBilling {
-            Button("Charge Details") {
-                let expected = categories(for: row, asOf: now).contains(.scheduled)
-                chargeDetails = HistoryChargeDetails(visit: row, expected: expected)
-            }
+        switch row.source {
+        case .proposal(let visit):
+            proposalActions(visit, row: row)
+        case .booking(let booking):
+            bookingActions(booking, row: row, asOf: now)
         }
         if let request = sessionNoteRequest(for: row) {
             Button(request.title) { noteRequest = request }
         }
-        switch row.source {
-        case .proposal(let visit):
-            if attendeeConflict {
-                Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.proposal(visit)) }
-            }
-            if !row.blackouts.isEmpty {
-                Button("Edit Appointment…") { draft = .edit(visit) }
-                Button("Skip This Visit…", role: .destructive) { deletion = row }
-            } else if row.issues.contains(.needsNewTime) {
-                Button("Edit Appointment…") { draft = .edit(visit) }
-                Button("Delete…", role: .destructive) { deletion = row }
-            } else {
-                if !attendeeConflict {
-                    Button("Planned Attendees…") { openAttendees(.proposal(visit), slot: visit.slot) }
-                }
-                Button("Book This Visit") { perform { try practice.bookStandingVisit(visit) } }
-                Button("Lock Time") { perform { try practice.lockTime(for: visit) } }
-                Button("Edit Appointment…") { draft = .edit(visit) }
-                Button("Delete…", role: .destructive) { deletion = row }
-            }
-        case .booking(let booking):
-            let bookingConflict = row.issues.contains(.bookingConflict)
-            let soloConflict = soloAttendanceReviews.contains(booking.id)
-            if bookingConflict {
-                Button("Review Booking Conflict…") { conflictReview = .booking(booking.id) }
-            }
-            attendanceConflictAction(for: booking.id, hasConflict: soloConflict)
-            if booking.phase == .cancelled {
-                restoreActions(for: booking, row: row)
-            } else if let appointment = practice.appointments.first(where: { $0.id == booking.id }),
-                      booking.canEdit, !bookingConflict {
-                if attendeeConflict {
-                    Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.booking(appointment)) }
-                }
-                if !row.blackouts.isEmpty {
-                    Button("Edit Appointment…") { perform { draft = try practice.blackoutMoveDraft(for: appointment) } }
-                    Button("Cancel Without Charge…", role: .destructive) {
-                        blackoutCancellation = .init(appointment: appointment,
-                            revisionIDs: booking.headIDs.union(booking.confirmationIDs))
-                    }
-                } else if !soloConflict && !attendeeConflict && !attendeePlansUnavailable {
-                    attendanceActions(for: appointment, row: row)
-                } else if row.issues.contains(.needsPayment) || row.issues.contains(.overage) {
-                    if practice.visitAttendance[appointment.id]?.hasPaymentIssue == true {
-                        Button("Review Payment…") { payment = appointment }
-                    }
-                }
-                if row.blackouts.isEmpty && !row.issues.contains(.attendanceReview) {
-                    let slot = standingSlot(for: row)
-                    if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
-                                                     outcome: practice.visitAttendance[appointment.id]) {
-                        Button("Planned Attendees…") { openAttendees(.booking(appointment), slot: slot) }
-                    }
-                    if row.outcome == nil && appointment.time.end > now {
-                        Button(booking.phase == .confirmed ? "Unlock Time" : "Lock Time") {
-                            perform {
-                                try practice.setConfirmation(booking.phase != .confirmed, for: appointment,
-                                    expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
-                            }
-                        }
-                        if booking.phase != .confirmed || slot != nil || appointment.time.start > now {
-                            Button("Edit Appointment…") {
-                                perform {
-                                    draft = try practice.editAppointmentDraft(for: appointment)
-                                }
-                            }
-                        }
-                    }
-                    if row.outcome == nil {
-                        Button("Delete…", role: .destructive) { deletion = row }
-                    }
-                }
-            }
-        }
         if filter == .attention || filter == .all {
             attentionActions(for: row, asOf: now)
         }
-        Button("Show in Calendar") {
-            if case .booking(let booking) = row.source, let time = booking.time { openCalendar(row.id, time.start) }
-            else { openCalendar(row.id, row.time.start) }
+    }
+
+    @ViewBuilder
+    private func proposalActions(_ visit: StandingVisit, row: SessionVisit) -> some View {
+        let attendeeConflict = attendeePlans?.conflicts.contains(row.id) == true
+        if attendeeConflict {
+            Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.proposal(visit)) }
+        }
+        if !row.blackouts.isEmpty {
+            Button("Edit Appointment…") { draft = .edit(visit) }
+            Button("Skip This Visit…", role: .destructive) { deletion = row }
+        } else if row.issues.contains(.needsNewTime) {
+            Button("Edit Appointment…") { draft = .edit(visit) }
+            Button("Delete…", role: .destructive) { deletion = row }
+        } else {
+            Button("Edit Appointment…") { draft = .edit(visit) }
+            if !attendeeConflict {
+                Button("Planned Attendees…") { openAttendees(.proposal(visit), slot: visit.slot) }
+            }
+            Button("Book This Visit") { perform { try practice.bookStandingVisit(visit) } }
+            Button("Lock Time") { perform { try practice.lockTime(for: visit) } }
+            Button("Delete…", role: .destructive) { deletion = row }
+        }
+    }
+
+    @ViewBuilder
+    private func bookingActions(_ booking: BookingState, row: SessionVisit, asOf now: Date) -> some View {
+        let bookingConflict = row.issues.contains(.bookingConflict)
+        let soloConflict = soloAttendanceReviews.contains(booking.id)
+        let attendeeConflict = attendeePlans?.conflicts.contains(row.id) == true
+        let appointment = practice.appointments.first { $0.id == booking.id }
+        let canChange = appointment != nil && booking.canEdit && !bookingConflict && booking.phase != .cancelled
+        if canChange, let appointment {
+            attendanceMenuItem(for: appointment, row: row, soloConflict: soloConflict, attendeeConflict: attendeeConflict, asOf: now)
+            paymentMenuItem(for: appointment, row: row, asOf: now)
+        }
+        if bookingConflict {
+            Button("Review Booking Conflict…") { conflictReview = .booking(booking.id) }
+        }
+        attendanceConflictAction(for: booking.id, hasConflict: soloConflict)
+        if canChange, let appointment, attendeeConflict {
+            Button("Review Attendee Plan Conflict…") { conflictReview = .attendees(.booking(appointment)) }
+        }
+        if booking.phase == .cancelled {
+            restoreActions(for: booking, row: row)
+        } else if canChange, let appointment {
+            scheduleActions(for: appointment, booking: booking, row: row, attendeeConflict: attendeeConflict, asOf: now)
+        }
+    }
+
+    @ViewBuilder
+    private func attendanceMenuItem(for appointment: Appointment, row: SessionVisit, soloConflict: Bool,
+                                    attendeeConflict: Bool, asOf now: Date) -> some View {
+        let outcome = practice.visitAttendance[appointment.id]
+        let eligible = row.blackouts.isEmpty && !soloConflict && !attendeeConflict && !attendeePlansUnavailable
+            && outcome?.status != .paymentConflict
+        if eligible {
+            let hasPlan = attendeePlans?.away[appointment.id] != nil || attendeePlans?.dropIns[appointment.id] != nil
+            let hasSharedOutcome = practice.sharedAttendanceIDs.contains(appointment.id)
+            let hasSoloOutcome = practice.legacySoloAttendanceIDs.contains(appointment.id)
+            let attendedIsAvailable = AttendanceKind.attended.canRecord(for: appointment.time, at: now)
+            let opensEditor = appointment.group != nil || (!hasSoloOutcome && (hasSharedOutcome || hasPlan || outcome == nil))
+            if opensEditor || outcome == nil {
+                if attendedIsAvailable || (outcome == nil && AttendanceKind.noShow.canRecord(for: appointment.time, at: now)) {
+                    Button("Attendance") { openGroupAttendance(appointment) }
+                }
+            }
+            if attendedIsAvailable || outcome != nil {
+                Button("Attendees") { attendanceRoster = appointment }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func paymentMenuItem(for appointment: Appointment, row: SessionVisit, asOf now: Date) -> some View {
+        let outcome = practice.visitAttendance[appointment.id]
+        if row.blackouts.isEmpty {
+            if outcome?.status == .paymentConflict,
+               AttendanceKind.attended.canRecord(for: appointment.time, at: now) {
+                Button("Review Payment…") { openGroupAttendance(appointment) }
+            } else if (row.issues.contains(.needsPayment) || row.issues.contains(.overage)), outcome?.hasPaymentIssue == true {
+                Button("Review Payment…") { payment = appointment }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func scheduleActions(for appointment: Appointment, booking: BookingState, row: SessionVisit,
+                                 attendeeConflict: Bool, asOf now: Date) -> some View {
+        if !row.blackouts.isEmpty {
+            Button("Edit Appointment…") { perform { draft = try practice.blackoutMoveDraft(for: appointment) } }
+            Button("Cancel Without Charge…", role: .destructive) {
+                blackoutCancellation = .init(appointment: appointment,
+                    revisionIDs: booking.headIDs.union(booking.confirmationIDs))
+            }
+        } else if !row.issues.contains(.attendanceReview) {
+            let slot = standingSlot(for: row)
+            if row.outcome == nil, appointment.time.end > now,
+               booking.phase != .confirmed || slot != nil || appointment.time.start > now {
+                Button("Edit Appointment…") {
+                    perform { draft = try practice.editAppointmentDraft(for: appointment) }
+                }
+            }
+            if !attendeeConflict && PlannedAttendeesSheet.canOpen(for: appointment.time, recurringSlot: slot,
+                                             outcome: practice.visitAttendance[appointment.id]) {
+                Button("Planned Attendees…") { openAttendees(.booking(appointment), slot: slot) }
+            }
+            if row.outcome == nil, appointment.time.end > now {
+                Button(booking.phase == .confirmed ? "Unlock Time" : "Lock Time") {
+                    perform {
+                        try practice.setConfirmation(booking.phase != .confirmed, for: appointment,
+                            expectedRevisionIDs: booking.headIDs.union(booking.confirmationIDs))
+                    }
+                }
+            }
+            if row.outcome == nil {
+                Button("Delete…", role: .destructive) { deletion = row }
+            }
         }
     }
 
@@ -796,19 +888,6 @@ struct SessionsView: View {
                 }
             }
         }
-    }
-
-    private func attendanceActions(for appointment: Appointment, row: SessionVisit) -> some View {
-        let mayPay = row.issues.contains(.needsPayment) || row.issues.contains(.overage)
-        let hasPlan = attendeePlans?.away[appointment.id] != nil || attendeePlans?.dropIns[appointment.id] != nil
-        return visitAttendanceActions(for: appointment, outcome: practice.visitAttendance[appointment.id], hasAttendeePlan: hasPlan,
-                                      hasSharedOutcome: practice.sharedAttendanceIDs.contains(appointment.id),
-                                      hasSoloOutcome: practice.legacySoloAttendanceIDs.contains(appointment.id),
-                                      corrections: { corrections[appointment.id] ?? [] },
-                                      record: { recordAttendance($0, for: appointment) },
-                                      openGroup: { _ in openGroupAttendance(appointment) },
-                                      correct: { preview, id in perform { try practice.correctAttendance(preview, id: id) } },
-                                      reviewPayment: mayPay ? { payment = appointment } : nil, prefersEditor: true)
     }
 
     private func recordAttendance(_ kind: AttendanceKind, for appointment: Appointment) {
@@ -963,15 +1042,18 @@ struct SessionsView: View {
 
 private struct SessionColumnFitting: NSViewRepresentable {
     let contentWidth: (String) -> CGFloat
+    let onDoubleClick: (Int) -> Void
 
     func makeNSView(context: Context) -> DividerMonitor { DividerMonitor() }
 
     func updateNSView(_ view: DividerMonitor, context: Context) {
         view.contentWidth = contentWidth
+        view.onDoubleClick = onDoubleClick
     }
 
     final class DividerMonitor: NSView {
         var contentWidth: ((String) -> CGFloat)?
+        var onDoubleClick: ((Int) -> Void)?
         private var eventMonitor: Any?
 
         override func viewDidMoveToWindow() {
@@ -981,8 +1063,34 @@ private struct SessionColumnFitting: NSViewRepresentable {
             guard window != nil else { return }
             // Observe the native header without taking over SwiftUI's table delegate or its drag handling.
             eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-                self?.fitColumn(for: event) == true ? nil : event
+                guard let self else { return event }
+                if self.fitColumn(for: event) || self.openRow(for: event) { return nil }
+                return event
             }
+        }
+
+        private func openRow(for event: NSEvent) -> Bool {
+            guard event.clickCount == 2, event.window === window, let onDoubleClick, let table = enclosingTable() else { return false }
+            let point = table.convert(event.locationInWindow, from: nil)
+            guard table.visibleRect.contains(point) else { return false }
+            let row = table.row(at: point)
+            let column = table.column(at: point)
+            guard row >= 0, column >= 0, !table.tableColumns[column].title.isEmpty else { return false }
+            if buttonClick(table.hitTest(point)) { return false }
+            onDoubleClick(row)
+            return true
+        }
+
+        private func buttonClick(_ view: NSView?) -> Bool {
+            var current = view
+            var depth = 0
+            while let view = current, depth < 8 {
+                if view is NSButton { return true }
+                if view is NSTableRowView || view is NSTableView { return false }
+                current = view.superview
+                depth += 1
+            }
+            return false
         }
 
         private func fitColumn(for event: NSEvent) -> Bool {
@@ -1017,6 +1125,36 @@ private struct SessionColumnFitting: NSViewRepresentable {
         private static func firstTable(in view: NSView) -> NSTableView? {
             (view as? NSTableView) ?? view.subviews.lazy.compactMap { firstTable(in: $0) }.first
         }
+    }
+}
+
+private struct SoloAttendanceChoice: Identifiable {
+    let appointment: Appointment
+    let corrections: [AttendanceCorrectionPreview]
+    var id: UUID { appointment.id }
+}
+
+private struct SoloAttendanceSheet: View {
+    let choice: SoloAttendanceChoice
+    let correct: (AttendanceCorrectionPreview) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Attendance").font(.headline).accessibilityAddTraits(.isHeader)
+            Text(choice.appointment.displayName).foregroundStyle(.secondary)
+            ForEach(Array(choice.corrections.enumerated()), id: \.offset) { _, preview in
+                Button(attendanceCorrectionLabel(preview)) { correct(preview) }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(22)
+        .frame(width: 360)
     }
 }
 

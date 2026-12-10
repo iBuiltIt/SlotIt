@@ -905,6 +905,28 @@ import Testing
     #expect(try other.soloPackages(clientID: recipient.id).balances == [longer: 3])
 }
 
+@Test func savedSoloAttendanceCanBeReplacedAndCleared() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let stefan = try store.addClient(name: "Stefan Example")
+    let jack = try store.addClient(name: "Jack Example")
+    let visit = try store.book(clientID: stefan.id, at: try practice.time(540))
+    try store.recordAttendance(AttendanceInput(.attended), appointmentID: visit.id)
+    #expect(try store.sessionBalance(for: stefan.id).usedQuarterUnits == 4)
+
+    try store.saveAttendanceRoster(for: visit, present: [jack.id], guests: 0, recording: true)
+    let review = try #require(try store.groupAttendanceReviews()[visit.id])
+    #expect(review.decision?.attendeeIDs == [jack.id])
+    #expect(review.decision?.needsPayment == true)
+    #expect(try store.attendanceReview(appointmentID: visit.id).decision == nil)
+    let replaced = try store.sessionBalance(for: stefan.id).usedQuarterUnits
+    #expect(replaced == 0)
+
+    try store.saveAttendanceRoster(for: visit, present: [], guests: 0, recording: false)
+    #expect(try store.groupAttendanceReviews()[visit.id]?.decision == nil)
+    #expect(try store.sessionBalance(for: stefan.id).usedQuarterUnits == 0)
+}
+
 final class LedgerPractice {
     let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     let date = "2026-11-25"

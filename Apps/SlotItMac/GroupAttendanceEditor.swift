@@ -9,6 +9,7 @@ struct GroupAttendanceEditor: View {
 
     let practice: CalendarPractice
     let session: GroupAttendanceSession
+    var heading: String? = nil
     let recordSolo: ((AttendanceKind) throws -> Void)?
 
     @Environment(\.dismiss) private var dismiss
@@ -26,9 +27,10 @@ struct GroupAttendanceEditor: View {
     @State private var requestID = UUID()
 
     init(practice: CalendarPractice, session: GroupAttendanceSession, mode: Mode,
-         recordSolo: ((AttendanceKind) throws -> Void)? = nil) {
+         heading: String? = nil, recordSolo: ((AttendanceKind) throws -> Void)? = nil) {
         self.practice = practice
         self.session = session
+        self.heading = heading
         self.recordSolo = recordSolo
         let expectedRegulars = session.roster.members.filter { !session.plannedAway.contains(.client($0.id)) }
         _attendees = State(initialValue: session.review?.decision?.attendeeIDs ?? Set(expectedRegulars.map(\.id)))
@@ -142,6 +144,7 @@ struct GroupAttendanceEditor: View {
     private var title: String {
         if reviewingPayment { return "Review Payment" }
         if session.requiresClearingOverlappingBooking { return "Clear Attendance" }
+        if let heading { return heading }
         return isCorrection ? "Edit Attendance" : "Record Attendance"
     }
 

@@ -114,6 +114,7 @@ struct DayView: View {
     private struct VisitSheet: Identifiable {
         enum Kind {
             case soloAttendance(Appointment)
+            case roster(Appointment)
             case groupAttendance(PlannedAttendeesTarget)
             case plan(PlannedAttendeesTarget, StandingSlot?, PhoneAttendeeRosterState)
             case payment(Appointment)
@@ -315,6 +316,8 @@ struct DayView: View {
         case .soloAttendance(let visit):
             PhoneSoloAttendanceEditor(practice: practice, appointment: visit, allowsClearingAttendance: false,
                                       writesEnabled: canWrite, didSave: didEdit)
+        case .roster(let visit):
+            AttendanceRosterEditor(store: practice.store, appointment: visit, didSave: didEdit)
         case .groupAttendance(let target):
             PhoneGroupAttendanceEditor(practice: practice, target: target, allowsClearingAttendance: false,
                                        writesEnabled: canWrite, didSave: didEdit)
@@ -689,7 +692,9 @@ struct DayView: View {
                                     includesAttendance: Bool) -> some View {
         let shared = currentDay?.attendance?.shared[booking.id]
         let solo = currentDay?.attendance?.solo[booking.id]
-        if roster.status == .disputed || (solo?.decision == nil && shared?.decision == nil) {
+        if AttendanceKind.attended.canRecord(for: booking.time, at: practice.now) {
+            Button("Attendees") { visitSheet = VisitSheet(kind: .roster(booking)) }
+        } else if roster.status == .disputed || (solo?.decision == nil && shared?.decision == nil) {
             attendeePlanAction(.booking(booking), standing: nil, roster: roster)
         }
         if includesAttendance, !moveNeedsReview, roster.canRecordAttendance, currentDay?.attendance != nil,
