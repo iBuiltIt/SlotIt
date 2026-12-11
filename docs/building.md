@@ -1,8 +1,18 @@
 # Build and test
 
-Open `SlotIt.xcodeproj` for either platform. Use **SlotIt** for Mac and
-**SlotIt iPhone** for iPhone. Use Xcode for local checks, **SlotIt Test** for
-signed checks with fake data, and TestFlight for owner updates.
+Build from the repository root on a Mac with Xcode and Python 3. The
+local build commands below were checked with Xcode 27.2.
+Open `SlotIt.xcodeproj` and let Xcode resolve the Swift package dependencies.
+The first dependency download needs internet access. The project builds
+**SlotIt** for macOS 14 or later and **SlotIt iPhone** for iOS 17 or later.
+Both builds bundle their own Help.
+
+Start with a [local Mac build](#isolated-mac-walkthroughs) or the
+[iPhone Simulator](#slotit-for-iphone). Use
+[signed test builds](#try-the-shared-test-workspace) with fake records for
+device and iCloud checks. Use [TestFlight](#testflight-updates) for private
+owner updates. Signed builds require access to the Apple Developer team
+and provisioning for the SlotIt bundle IDs and iCloud containers.
 
 ## Build storage
 
@@ -27,15 +37,16 @@ any archives, symbols, and backup exports there.
 
 ## SlotIt for Mac
 
-The local Debug build targets macOS 14. For Mac verification, always use
-`dev.slotit.KeyboardVerification`. Stop any running app with that bundle
-identifier before replacing or relaunching it. This keeps local walkthroughs
-in the verification container and preserves its Computer Use identity.
+For Mac verification, always use `dev.slotit.KeyboardVerification`. Stop
+any running app with that bundle identifier before replacing or relaunching
+it. This keeps local walkthroughs in the verification container and
+preserves its Computer Use identity.
 
 ### Isolated Mac walkthroughs
 
-In Xcode, override `PRODUCT_BUNDLE_IDENTIFIER` for the local Debug build or
-build from the command line:
+In Xcode, set the Mac target’s Debug bundle identifier to
+`dev.slotit.KeyboardVerification` before running. To build without changing
+the project settings, run the following command.
 
 ```sh
 python3 tools/build-cache.py xcode mac-verification -- \
@@ -44,20 +55,29 @@ python3 tools/build-cache.py xcode mac-verification -- \
 ```
 
 Open `.build/cache/mac-verification/Build/Products/Debug/SlotIt.app` after
-stopping the current verification instance.
-For a fresh local store, pass `--local-verification-workspace <UUID>` to
-the Debug app. Use the same UUID to reopen it. Use the signed launcher
-below for iCloud verification.
+stopping the current verification instance. This build uses local storage
+and needs no developer signing account. For a fresh local store, pass
+`--local-verification-workspace <UUID>` to the Debug app. Use the same UUID
+to reopen it. Use the signed launcher below for iCloud verification.
 
 **Help > SlotIt Help** opens the bundled edition from `manual/mac/`.
 
 ## SlotIt for iPhone
 
-Use the **SlotIt iPhone** scheme and an iPhone Simulator. Enable
-`--fake-practice` in the scheme’s Run arguments to open the local sample
-with three fake clients. Its database keeps bookings between launches.
+In Xcode, select the **SlotIt iPhone** scheme and an iPhone Simulator, then
+choose **Product → Run**. Enable `--fake-practice` under **Edit Scheme → Run
+→ Arguments** to open the local sample with three fake clients. Its
+database keeps bookings between launches. To compile without launching a
+simulator, use the generic Simulator destination.
 
-Run the booking test on a simulator from `xcrun simctl list devices available`:
+```sh
+python3 tools/build-cache.py xcode iphone-simulator -- \
+  -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' -configuration Debug \
+  -destination 'generic/platform=iOS Simulator' build
+```
+
+To run the booking test, replace `SIMULATOR_ID` with a device ID from
+`xcrun simctl list devices available`.
 
 ```sh
 python3 tools/build-cache.py xcode iphone-simulator -- \
@@ -65,26 +85,26 @@ python3 tools/build-cache.py xcode iphone-simulator -- \
   -destination 'platform=iOS Simulator,id=SIMULATOR_ID' -parallel-testing-enabled NO test
 ```
 
-The app targets iOS 17. **Menu > Settings > Help** opens the bundled
-edition from `manual/ios/`. For manual-only work, follow the
-[Help generation guide](help.md#generate-help).
+**Menu > Settings > Help** opens the bundled edition from `manual/ios/`.
+For manual-only work, follow the [Help generation guide](help.md#generate-help).
 
 ## Try the shared test workspace
 
-Use the same Apple Account on both devices and fake clients. `./mac-test.sh`
-builds, verifies and opens the Mac app at the established verification
-path. `./iphone-test.sh` builds, installs and opens **SlotIt Test** on the
-approved iPhone. Connect and unlock the phone before running the script.
-For one-time setup, use `xcrun devicectl list devices` and save the approved
-physical iPhone’s UDID on a single line in the Git-ignored
-`private/iphone-test-device`.
+Use the same Apple Account on both devices and fake clients. Connect and
+unlock the approved iPhone. For one-time setup, use
+`xcrun devicectl list devices` and save the iPhone’s UDID on a single line
+in the Git-ignored `private/iphone-test-device`. Put the Apple Developer
+Team ID in `private/apple-development-team` or set
+`SLOTIT_DEVELOPMENT_TEAM`.
+
+Run `./mac-test.sh` to build, verify, and open
+`/private/tmp/slotit-keyboard-verification/SlotIt.app`. Run `./iphone-test.sh`
+to build, install, and open **SlotIt Test** on the approved iPhone.
 
 **SlotIt Test** uses `dev.slotit.SlotIt.iOS.Test` and can sit beside the
 TestFlight app. Both test builds use the Development environment of
-`iCloud.dev.slotit.SlotItDevelopment`. Your TestFlight apps open the customer
-workspace in the production container. Xcode signs the test builds using
-the Apple Developer Team ID from the Git-ignored
-`private/apple-development-team` or the `SLOTIT_DEVELOPMENT_TEAM` override.
+`iCloud.dev.slotit.SlotItDevelopment`. The TestFlight apps open the customer
+workspace in the production container.
 
 Use **Set Up SlotIt** on either device to create the shared workspace. A
 fresh Mac offers **Sync Existing SlotIt Data**. A fresh iPhone opens the
@@ -138,40 +158,81 @@ xcrun devicectl device process launch --device "$(cat private/iphone-test-device
 
 ## TestFlight updates
 
-Archive both apps with **Release** and
-`Apps/SlotItCustomer/CustomerSync.xcconfig`. Use a new build number and
-the existing App Store Connect records. For command-line archives, use the
-`mac-release` or `iphone-release` cache and save archives under
-`.build/testflight-mac` or `.build/testflight`, respectively. Export for
-App Store Connect with `testFlightInternalTestingOnly = true` and
-`iCloudContainerEnvironment = Production`. Check the distribution signing
-log for production push and `iCloud.dev.slotit.SlotIt`. Both customer
-archives declare `ITSAppUsesNonExemptEncryption = false`. Revisit that
-answer if encryption changes.
+Use the existing App Store Connect records and an account with upload
+access. Set `build_number` to a new build number and
+`SLOTIT_DEVELOPMENT_TEAM` to the team ID. These commands archive both apps
+with **Release** and the customer iCloud configuration.
+
+```sh
+mkdir -p .build/testflight-mac .build/testflight
+
+python3 tools/build-cache.py xcode mac-release -- \
+  -project SlotIt.xcodeproj -scheme SlotIt -configuration Release \
+  -destination 'generic/platform=macOS' \
+  -xcconfig Apps/SlotItCustomer/CustomerSync.xcconfig \
+  -archivePath ".build/testflight-mac/SlotIt-Mac-${build_number}.xcarchive" \
+  "DEVELOPMENT_TEAM=$SLOTIT_DEVELOPMENT_TEAM" "CURRENT_PROJECT_VERSION=$build_number" \
+  'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO -allowProvisioningUpdates archive
+
+python3 tools/build-cache.py xcode iphone-release -- \
+  -project SlotIt.xcodeproj -scheme 'SlotIt iPhone' -configuration Release \
+  -destination 'generic/platform=iOS' \
+  -xcconfig Apps/SlotItCustomer/CustomerSync.xcconfig \
+  -archivePath ".build/testflight/SlotIt-${build_number}.xcarchive" \
+  "DEVELOPMENT_TEAM=$SLOTIT_DEVELOPMENT_TEAM" "CURRENT_PROJECT_VERSION=$build_number" \
+  -allowProvisioningUpdates archive
+```
+
+For the command-line upload, make an export options plist with the following
+settings. They upload to internal TestFlight and keep the build number you
+chose.
+
+| Key | Value |
+| --- | --- |
+| `method` | `app-store-connect` |
+| `destination` | `upload` |
+| `testFlightInternalTestingOnly` | `true` (Boolean) |
+| `iCloudContainerEnvironment` | `Production` |
+| `manageAppVersionAndBuildNumber` | `false` (Boolean) |
+
+Set `archive_path` to the `.xcarchive` and `export_options_plist` to the
+plist. Run once per platform.
+
+```sh
+xcodebuild -exportArchive -archivePath "$archive_path" \
+  -exportOptionsPlist "$export_options_plist" -allowProvisioningUpdates
+```
+
+Check the distribution signing log for production push and
+`iCloud.dev.slotit.SlotIt`. Both customer archives declare
+`ITSAppUsesNonExemptEncryption = false`. Revisit that answer if encryption
+changes.
 
 Use `PATH=/usr/bin:/bin:/usr/sbin:/sbin` for `xcodebuild -exportArchive`
 if a Homebrew rsync on the path causes packaging to fail.
 
 ### Internal TestFlight for Mac
 
-Archive **SlotIt** for arm64 and x86_64 and upload to **SlotIt for Mac**
-(`dev.slotit.SlotIt`). Verify a portable backup before replacing an existing
-Mac app. Update through TestFlight and reopen the same workspace. If
-TestFlight downloaded a second app, verify the beta’s version, receipt and
-signature, stop the running copy and use the verified app at the established
-location.
+Upload the universal Mac archive to **SlotIt for Mac** (`dev.slotit.SlotIt`).
+Verify a portable backup and stop the running copy before updating through
+TestFlight. Reopen the same workspace. If TestFlight downloaded a second
+app, verify the beta’s version, receipt, and signature before using it at
+the established location.
 
 ### Internal TestFlight for iPhone
 
-Archive **SlotIt iPhone** for `dev.slotit.SlotIt.iOS`. Assign builds
-manually to **Owner Verification** on both platforms. Update with
-TestFlight and check that an existing fake visit kept its date, time and
+Upload the iPhone archive for `dev.slotit.SlotIt.iOS`. Assign both builds
+manually to **Owner Verification** in App Store Connect. Update with
+TestFlight and check that an existing fake visit kept its date, time, and
 note. Verify an edit reaches the other platform.
 
 ## Notarize a Mac distribution build
 
-Use **Developer ID Application** signing and the hardened runtime for
-the approved direct distribution package.
+For the local-only Mac release, archive **SlotIt** with the project’s Mac
+**Release** settings. Export the app from Xcode Organizer for direct
+distribution with **Developer ID Application** signing and the hardened
+runtime. Put the signed app inside `SlotIt.dmg`, then submit the image for
+notarization and staple the ticket.
 
 ```sh
 xcrun notarytool submit SlotIt.dmg --keychain-profile "${APPLE_NOTARY_PROFILE:-machines-notary}" --wait
