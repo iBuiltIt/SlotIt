@@ -245,7 +245,7 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
-    func testCorrectedPurchaseKeepsItsReceiptAndTransfersToBothHistories() throws {
+    func testCorrectedPurchaseKeepsItsReceiptAndTransfersToBothHistories() {
         let app = launchSamplePractice(priced: true)
         buyAveryReceipt(in: app)
         let savePurchase = element("save-purchase", in: app)
@@ -264,9 +264,8 @@ final class PhoneBookingTests: XCTestCase {
         edit.tap()
         let purchaseCount = app.textFields["purchase-session-count"]
         XCTAssertTrue(purchaseCount.waitForExistence(timeout: 8))
-        let previousCount = try XCTUnwrap(purchaseCount.value as? String)
         purchaseCount.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.5)).tap()
-        purchaseCount.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: previousCount.count) + "3")
+        purchaseCount.typeText("3")
         XCTAssertEqual(purchaseCount.value as? String, "3", app.debugDescription)
         XCTAssertTrue(savePurchase.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
         savePurchase.tap()
@@ -2073,9 +2072,14 @@ final class PhoneBookingTests: XCTestCase {
         labelled("Edit Appointment…", in: app).tap()
         let duration = app.textFields["standing.duration"]
         XCTAssertTrue(duration.waitForExistence(timeout: 5))
+        XCTAssertEqual(duration.value as? String, "60")
         duration.tap()
-        duration.typeText("1")
-        XCTAssertEqual(duration.value as? String, "160")
+        XCTAssertEqual(duration.value as? String, "60")
+        let keypad = app.keyboards.firstMatch
+        XCTAssertTrue(keypad.waitForExistence(timeout: 5))
+        keypad.keys["4"].tap()
+        keypad.keys["5"].tap()
+        XCTAssertEqual(duration.value as? String, "45")
         keepScreenshot(app, named: "Visit editor")
         element("standing.save", in: app).tap()
         XCTAssertTrue(duration.waitForNonExistence(timeout: 5), app.debugDescription)
@@ -2084,7 +2088,7 @@ final class PhoneBookingTests: XCTestCase {
             .matching(NSPredicate(format: "label != %@", originalLabel)).firstMatch
         XCTAssertTrue(moved.waitForExistence(timeout: 5))
         let changedLabel = changedVisit.label
-        XCTAssertNotEqual(changedLabel, originalLabel)
+        XCTAssertTrue(changedLabel.contains("9:45"), changedLabel)
 
         openDayScheduleActions(in: app)
         labelled("Undo Move Visit", in: app).tap()
@@ -2562,7 +2566,7 @@ extension PhoneBookingTests {
 
         let count = checkPurchaseNumber("purchase-session-count", label: "Sessions", value: "1", in: app)
         keepScreenshot(app, named: "\(size) Buy Sessions quantity")
-        _ = checkPurchaseNumber("purchase-session-price", label: "Price per session (CAD)", value: "60.00", in: app)
+        let price = checkPurchaseNumber("purchase-session-price", label: "Price per session (CAD)", value: "60.00", in: app)
         keepScreenshot(app, named: "\(size) Buy Sessions price")
         _ = checkPurchaseNumber("purchase-discount-percentage", label: "Discount (%)", value: "0", in: app)
         _ = checkPurchaseNumber("purchase-discount-amount", label: "Discount amount (CAD)", value: "0.00", in: app)
@@ -2571,11 +2575,14 @@ extension PhoneBookingTests {
         revealPurchaseControl(count, in: app, towardStart: true).tap()
         count.typeText("2")
         XCTAssertEqual(count.label, "Sessions")
-        XCTAssertTrue(["2", "12", "21"].contains(count.value as? String ?? ""), app.debugDescription)
-        let save = element("save-purchase", in: app)
-        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8), app.debugDescription)
-        save.tap()
-        XCTAssertTrue(save.waitForNonExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(count.value as? String, "2", app.debugDescription)
+        revealPurchaseControl(price, in: app).tap()
+        let keypad = app.keyboards.firstMatch
+        XCTAssertTrue(keypad.waitForExistence(timeout: 5))
+        for key in ["5", "1", ".", "2", "5"] { keypad.keys[key].tap() }
+        XCTAssertEqual(price.value as? String, "51.25", app.debugDescription)
+        let subtotal = labelled("Subtotal, CA$102.50", in: app)
+        XCTAssertTrue(revealPurchaseControl(subtotal, in: app).exists)
     }
 
     @MainActor

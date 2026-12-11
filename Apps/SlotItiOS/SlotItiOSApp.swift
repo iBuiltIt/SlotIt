@@ -1,6 +1,7 @@
 import SlotItDomain
 import SwiftUI
 import SlotItStore
+import UIKit
 #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
 import SlotItSync
 #endif
@@ -9,11 +10,27 @@ import SlotItSync
 struct SlotItiOSApp: App {
     var body: some Scene {
         WindowGroup {
-            if #available(iOS 27.1, *) {
-                workspace.toolbarVerticalBehavior(.disabled)
-            } else {
-                workspace
+            Group {
+                if #available(iOS 27.1, *) {
+                    workspace.toolbarVerticalBehavior(.disabled)
+                } else {
+                    workspace
+                }
             }
+            .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification),
+                       perform: selectNumericValue)
+        }
+    }
+
+    private func selectNumericValue(_ notification: Notification) {
+        guard let field = notification.object as? UITextField,
+              field.keyboardType == .numberPad || field.keyboardType == .decimalPad,
+              let value = field.text, !value.isEmpty else { return }
+
+        // Let the focusing tap finish placing the insertion point before selecting the value.
+        DispatchQueue.main.async { [weak field] in
+            guard let field, field.isFirstResponder, field.text == value else { return }
+            field.selectedTextRange = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument)
         }
     }
 

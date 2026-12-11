@@ -86,4 +86,5 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-No pending chapter or screenshot updates.
+- iPhone Day Calendar and Purchases: explain that tapping a filled number
+  field selects the whole value for replacement.

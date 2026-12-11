@@ -243,6 +243,9 @@ data, backend paths, and native conflict reviews for those records.
   workspace. Give drag, hover, and keyboard-only actions a visible touch
   route where applicable. Check VoiceOver, larger text, the software
   keyboard, and interrupted or repeated saves when touching those paths.
+- On iPhone, focusing a populated number or decimal keypad field selects the
+  whole value. The first digit replaces it, and subsequent digits edit
+  normally. Focusing the field alone leaves the value intact.
 
 ## Checking a change
 

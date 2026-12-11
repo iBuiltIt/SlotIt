@@ -1,9 +1,19 @@
 # Project status
 
-Updated 2026-12-10.
+Updated 2026-12-11.
 
 ## Current focus
 
+- The owner approved selecting the full value on focus in iPhone number and
+  decimal keypad fields. This covers visit and default session lengths,
+  recurring attendee counts, prepaid session quantities, and pricing.
+  The simulator used the number keypad to replace a 60-minute visit with
+  45 minutes, then checked Save, Undo, and Redo. The purchase correction
+  and transfer check passed. Buy Sessions replaced the quantity and price,
+  then recalculated the subtotal at standard and largest text sizes.
+  Record Purchase accepted a price and discount at standard text size.
+  Its end-to-end simulator checks still stop at the attendance or purchase
+  controls.
 - Day, Week, and Month use purple for repeating visits and blue for one-time
   visits on Mac and iPhone. Coloured repeats show their arrows when
   **Differentiate Without Color** is on. The Mac verification build showed
