@@ -4,6 +4,10 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- Mac Day sizes **Booking conflicts** to the visible rows and scrolls when
+  the list exceeds its height limit. The Mac verification build showed a
+  compact single conflict, opened the last of eight after scrolling, and
+  shrank the banner again when the client filter left one match.
 - The owner approved the Mac profile date controls. Empty **Birthday** and
   **Start date** show **Choose Date…**. A set field shows its date and
   **Clear**. The date button opens the native calendar in a borderless

@@ -223,6 +223,7 @@ struct CalendarView: View {
     @State private var pendingMove: BookingMovePreview?
     @State private var conflictReview: MacVisitConflictReview?
     @State private var bookingHolds: (interval: DateInterval, rows: [BookingHold])?
+    @State private var bookingHoldContentHeight: CGFloat?
     @State private var holdRetry = 0
     @State private var holdsFailed = false
     @State private var groupAttendance: GroupAttendanceSheet?
@@ -515,11 +516,14 @@ struct CalendarView: View {
     }
 
     private func bookingHoldList(_ holds: [BookingHold]) -> some View {
-        ViewThatFits(in: .vertical) {
-            bookingHoldRows(holds).fixedSize(horizontal: false, vertical: true)
-            ScrollView { bookingHoldRows(holds) }
+        let heightLimit: CGFloat = 156
+        let contentHeight = bookingHoldContentHeight ?? heightLimit
+        return ScrollView {
+            bookingHoldRows(holds)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { bookingHoldContentHeight = $0 }
         }
-        .frame(maxHeight: 156)
+        .frame(height: min(contentHeight, heightLimit))
+        .scrollDisabled(contentHeight <= heightLimit)
         .padding(.horizontal, 28)
         .padding(.vertical, 8)
         .background(Color.orange.opacity(0.10))
