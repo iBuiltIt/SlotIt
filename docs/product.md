@@ -95,6 +95,11 @@ data, backend paths, and native conflict reviews for those records.
   beside any attention mark. The calendar mark follows the client filter and
   uses whoever is active on the date being shown. It is not a Needs
   Attention issue.
+- In the Mac profile editor, empty **Birthday** and **Start date** fields
+  show **Choose Date…**. A set field shows the date and **Clear**. Clicking
+  **Choose Date…** or the date opens the macOS picker directly. Dismissing
+  the picker without choosing leaves the field as it was. **Clear** empties
+  the field in the profile draft.
 - Sync stable reference IDs, labels, and web links. Mac file access grants
   stay on the granting device. Relink a missing file against the same ID.
   The iPhone labels Mac-only references, opens HTTPS links through the

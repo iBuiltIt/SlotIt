@@ -4,6 +4,12 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- The owner approved the Mac profile date controls. Empty **Birthday** and
+  **Start date** show **Choose Date…**. A set field shows its date and
+  **Clear**. The date button opens the native calendar in a borderless
+  window. The local Mac walkthrough checked mouse and keyboard selection,
+  moving by year, dismissal without a change, and saving and reopening
+  both set and cleared dates. The owner’s walkthrough is pending.
 - Day and Week name an active client’s birthday on that date whenever the
   date is open, including people who also have a visit. The visit shows a
   gift as well. Month shows the gift on the date, and opening the day shows

@@ -86,6 +86,11 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- Mac client details (`manual/mac/client-history.md`) should explain
+  **Choose Date…**, selecting or changing a date in the macOS picker, and
+  the **Clear** button. Mention Page Up and Page Down for moving by year.
+  Recapture `images/mac-client-profile-dates.png` with **Choose Date…**
+  beside one field and a saved date with **Clear** beside the other.
 - Mac and iPhone Day (`manual/mac/day-calendar.md`, `manual/ios/day-calendar.md`)
   and client details (`manual/mac/client-history.md`, `manual/ios/client-history.md`)
   should say that Day and Week name a client’s birthday on that date whenever

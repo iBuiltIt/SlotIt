@@ -1003,7 +1003,6 @@ private struct ClientProfileFields: View {
     @State private var relinkingID: UUID?
     @State private var importError: String?
     @State private var pickingDate: Field?
-    @State private var dateSelection = Date.now
     @FocusState private var focusedField: Field?
 
     var body: some View {
@@ -1123,55 +1122,29 @@ private struct ClientProfileFields: View {
                             latest: Date? = nil) -> some View {
         let savedDate = value.wrappedValue.flatMap { profileDate($0, in: calendar) }
         let dateText = savedDate?.formatted(profileDateFormat(in: calendar))
-        let isPicking = Binding(
-            get: { pickingDate == field },
-            set: { if !$0, pickingDate == field { pickingDate = nil } }
-        )
         return LabeledContent(title) {
-            focus(field, Button {
-                dateSelection = savedDate ?? latest ?? .now
-                pickingDate = field
-            } label: {
-                Label(dateText ?? "Choose Date…", systemImage: "calendar")
-            }
-            .accessibilityLabel(dateText.map { "\(title), \($0)" }
-                                ?? (field == .birthday ? "Choose Birthday" : "Choose Start Date"))
-            .popover(isPresented: isPicking, arrowEdge: .bottom) {
-                VStack(spacing: 12) {
-                    calendarDatePicker(title, latest: latest)
-                        .datePickerStyle(.field)
-                    calendarDatePicker("\(title) calendar", latest: latest)
-                        .datePickerStyle(.graphical)
-                        .labelsHidden()
-                    HStack {
-                        if value.wrappedValue != nil {
-                            Button(field == .birthday ? "Clear Birthday" : "Clear Start Date") {
-                                value.wrappedValue = nil
-                                pickingDate = nil
-                            }
-                        }
-                        Spacer()
-                        Button("Done") {
-                            value.wrappedValue = AppointmentTime.dayKey(dateSelection, in: calendar)
-                            pickingDate = nil
-                        }
-                        .keyboardShortcut(.defaultAction)
-                    }
+            HStack(spacing: 8) {
+                focus(field, Button(dateText ?? "Choose Date…") {
+                    pickingDate = field
                 }
-                .environment(\.calendar, calendar)
-                .environment(\.timeZone, calendar.timeZone)
-                .padding(12)
-                .frame(width: 280)
-            })
-        }
-    }
-
-    @ViewBuilder
-    private func calendarDatePicker(_ title: String, latest: Date?) -> some View {
-        if let latest {
-            DatePicker(title, selection: $dateSelection, in: ...latest, displayedComponents: .date)
-        } else {
-            DatePicker(title, selection: $dateSelection, displayedComponents: .date)
+                .accessibilityLabel(dateText.map { "\(title), \($0)" } ?? "Choose \(title.lowercased())")
+                .background {
+                    if pickingDate == field {
+                        ProfileDatePicker(title: title, calendar: calendar, latest: latest,
+                                          initialDate: savedDate ?? latest ?? calendar.startOfDay(for: .now),
+                                          selectDate: { value.wrappedValue = AppointmentTime.dayKey($0, in: calendar) },
+                                          dismiss: { if pickingDate == field { pickingDate = nil } })
+                            .accessibilityHidden(true)
+                    }
+                })
+                if value.wrappedValue != nil {
+                    Button("Clear") {
+                        value.wrappedValue = nil
+                    }
+                    .accessibilityLabel("Clear \(title.lowercased())")
+                }
+            }
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -1284,6 +1257,142 @@ private struct ClientProfileFields: View {
 
     private func text(_ value: Binding<String?>) -> Binding<String> {
         Binding(get: { value.wrappedValue ?? "" }, set: { value.wrappedValue = $0.isEmpty ? nil : $0 })
+    }
+}
+
+private struct ProfileDatePicker: NSViewRepresentable {
+    let title: String
+    let calendar: Calendar
+    let latest: Date?
+    let initialDate: Date
+    let selectDate: (Date) -> Void
+    let dismiss: () -> Void
+
+    func makeNSView(context: Context) -> Anchor {
+        let anchor = Anchor()
+        anchor.showPicker = { [weak coordinator = context.coordinator] in coordinator?.openPicker(at: $0) }
+        return anchor
+    }
+
+    func updateNSView(_ anchor: Anchor, context: Context) {
+        context.coordinator.control = self
+    }
+
+    static func dismantleNSView(_ anchor: Anchor, coordinator: Coordinator) {
+        anchor.showPicker = nil
+        coordinator.closePicker()
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(control: self) }
+
+    final class Anchor: NSView {
+        var showPicker: ((NSView) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else { return }
+            // The background view gets its final bounds after it joins the window.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, window != nil else { return }
+                showPicker?(self)
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSWindowDelegate {
+        var control: ProfileDatePicker
+        private var panel: CalendarPanel?
+
+        init(control: ProfileDatePicker) {
+            self.control = control
+        }
+
+        func openPicker(at view: NSView) {
+            guard panel == nil, let window = view.window, let screen = window.screen else { return }
+            let picker = CalendarPicker()
+            picker.datePickerStyle = .clockAndCalendar
+            picker.datePickerElements = .yearMonthDay
+            picker.calendar = control.calendar
+            picker.timeZone = control.calendar.timeZone
+            picker.maxDate = control.latest
+            picker.dateValue = min(control.initialDate, control.latest ?? control.initialDate)
+            picker.focusRingType = .none
+            picker.target = self
+            picker.action = #selector(chooseDate(_:))
+            picker.setAccessibilityLabel(control.title)
+            picker.setAccessibilityHelp("Use the arrow keys to move, Page Up or Page Down to change years, Space to choose, or Escape to close.")
+            picker.sizeToFit()
+
+            let anchor = window.convertToScreen(view.convert(view.bounds, to: nil))
+            let available = screen.visibleFrame
+            let size = picker.frame.size
+            let x = min(max(anchor.midX - size.width / 2, available.minX), available.maxX - size.width)
+            let below = anchor.minY - size.height - 4
+            let y = below >= available.minY ? below : min(anchor.maxY + 4, available.maxY - size.height)
+            let frame = NSRect(origin: NSPoint(x: x, y: y), size: size)
+            let panel = CalendarPanel(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+            panel.title = control.title
+            panel.isReleasedWhenClosed = false
+            panel.isMovable = false
+            panel.hasShadow = true
+            panel.contentView = picker
+            panel.delegate = self
+            panel.dismiss = { [weak self] in self?.dismissPicker() }
+            self.panel = panel
+            window.addChildWindow(panel, ordered: .above)
+            panel.makeKeyAndOrderFront(nil)
+            panel.makeFirstResponder(picker)
+        }
+
+        @objc func chooseDate(_ picker: NSDatePicker) {
+            let date = picker.dateValue
+            dismissPicker()
+            control.selectDate(date)
+        }
+
+        func windowDidResignKey(_ notification: Notification) {
+            dismissPicker()
+        }
+
+        private func dismissPicker() {
+            closePicker()
+            control.dismiss()
+        }
+
+        func closePicker() {
+            guard let panel else { return }
+            self.panel = nil
+            panel.delegate = nil
+            panel.parent?.removeChildWindow(panel)
+            panel.close()
+        }
+    }
+
+    private final class CalendarPicker: NSDatePicker {
+        override func keyDown(with event: NSEvent) {
+            let years: Int
+            switch event.specialKey {
+            case .pageUp: years = -1
+            case .pageDown: years = 1
+            default:
+                super.keyDown(with: event)
+                return
+            }
+            if let date = calendar?.date(byAdding: .year, value: years, to: dateValue) {
+                dateValue = min(date, maxDate ?? date)
+            }
+        }
+    }
+
+    private final class CalendarPanel: NSPanel {
+        var dismiss: (() -> Void)?
+
+        override var canBecomeKey: Bool { true }
+
+        override func cancelOperation(_ sender: Any?) {
+            dismiss?()
+        }
     }
 }
 
