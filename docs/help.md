@@ -86,45 +86,4 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-- Mac client details (`manual/mac/client-history.md`) should explain
-  **Choose Date…**, selecting or changing a date in the macOS picker, and
-  the **Clear** button. Mention Page Up and Page Down for moving by year.
-  Recapture `images/mac-client-profile-dates.png` with **Choose Date…**
-  beside one field and a saved date with **Clear** beside the other.
-- Mac and iPhone Day (`manual/mac/day-calendar.md`, `manual/ios/day-calendar.md`)
-  and client details (`manual/mac/client-history.md`, `manual/ios/client-history.md`)
-  should say that Day and Week name a client’s birthday on that date whenever
-  you open it. A visit that includes them also shows a gift. Month shows the
-  gift on the date, and opening the day shows the names. The Clients list
-  shows the gift on their row only on the birthday, including when they also
-  need attention. It is not part of Needs Attention. No current picture shows
-  a birthday, so no screenshot is waiting.
-- Mac Day (`manual/mac/day-calendar.md` and `manual/mac/attendance.md`) and
-  iPhone Day (`manual/ios/day-calendar.md` and `manual/ios/attendance.md`)
-  should say that a saved visit still names the drop-ins who came. Mac uses
-  **Drop-in:**. iPhone uses **Other attendees:**. The circle still shows the
-  headcount. No current picture shows a saved drop-in name, so no screenshot
-  is waiting.
-- Mac Day (`manual/mac/day-calendar.md`): `images/practice-time.png` only
-  showed **Times in Eastern Time**. The chapter no longer uses it. Delete
-  the picture. No replacement is needed. The unused iPhone picture
-  `manual/ios/images/ios-recurring-guest-day.png` also shows **Times in
-  Greenwich Mean Time** and is not in a chapter. Delete it.
-- Recapture these calendar pictures without the time-zone line. Keep the
-  same visits, menus, and prompts.
-  - iPhone Day (`manual/ios/day-calendar.md`):
-    `images/ios-calendar-periods.png`,
-    `images/ios-day-calendar-sample.png`,
-    `images/ios-press-and-drag-visit.png`,
-    `images/ios-blackout-lock-resumed.png`, and
-    `images/ios-skipped-blackout.png`. Each shows **Times in Eastern Time**.
-    Also recapture `images/ios-day-large-text.png` at enlarged text, with
-    an empty attendance circle, a saved check, and a noon opening with a
-    plus. The chapter omits that picture until then.
-  - iPhone follow-up (`manual/ios/follow-up.md`):
-    `images/ios-day-payment-actions.png` shows **Times in Eastern Time**
-    beside the visit menu.
-  - Mac Day (`manual/mac/day-calendar.md`):
-    `images/calendar-week.png`, `images/mac-remove-week-visit.png`, and
-    `images/mac-blackout-lock-resumed.png` show **Times in Eastern Time**.
-    `images/mac-sync-issues.png` shows **Calendar time (GMT)**.
+No pending chapter or screenshot updates.

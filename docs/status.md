@@ -22,9 +22,8 @@ Updated 2026-12-10.
   calendar on a device yet.
 - Mac and iPhone calendars no longer name a time zone. A visit stays at the
   clock time it was booked when the device zone changes. Both Help editions
-  say SlotIt doesn’t deal in time zones and a meeting stays at the booked
-  time even when you travel. The pictures that still show **Times in Eastern
-  Time** are in the Help backlog.
+  explain that a meeting stays at the booked time when you travel. The
+  refreshed calendar pictures show the current header.
 - A saved Day visit keeps the names of people who were marked present and are
   not already in the visit name. Mac shows **Drop-in:** and the same **+N**
   count. iPhone shows **Other attendees:**. A planned person who was marked
@@ -111,9 +110,12 @@ Updated 2026-12-10.
   scroll position in iPhone History. On iPhone 13 some longer time ranges
   still wrap when the balance is shown. Shared checks covered recovery after
   clearing drop-in attendance and review for competing outcomes.
-- Both Help editions were regenerated with current Day and History steps,
-  repeat removal and restore, client filters, and session charges. The
-  revised illustrations were captured in disposable fake-data workspaces.
+- Both Help editions were regenerated from the current chapters and
+  illustrations. They cover calendar birthdays and saved drop-ins. Mac Help
+  also covers the profile date picker, where to find the group’s default
+  session length, and how to review payment from Day. The illustrations use
+  disposable workspaces with fake data. The [Help backlog](help.md#open-help-work)
+  is clear.
 
 ## Approved work
 

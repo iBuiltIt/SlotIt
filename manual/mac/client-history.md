@@ -12,6 +12,8 @@ In **Clients**, turn on **Needs Attention** to show only people with a visit tha
 
 ![The Mac Clients list shows Needs Attention selected and one client with a red dot.](images/mac-clients-needs-attention.png "Turn on Needs Attention to find clients who need follow-up.")
 
+A gift beside a client’s name marks their birthday today. If they also have a visit to check, you’ll see the red dot alongside the gift.
+
 To look up someone who usually comes with Sam, click their group name on the card, then choose the member you want. **Back** (**⌘[**) takes you back the way you came. **Forward** (**⌘]**) retraces the next step.
 
 ## Find a visit in the Session Log
@@ -56,9 +58,11 @@ Everyone in a group shares the visit note. Use **Notes** on a client’s profile
 
 On the card choose **Edit Profile** (**⌘E**). Enter a changed phone number, update **Notes**, or choose a **Price plan** for future purchases. Choose **No Charge** if the person attends without using a prepaid session. Tab and Shift-Tab move between fields. In **Notes**, Return starts a new line. Choose **Save Profile** or press **⌘S**.
 
-Turn on **Start date** near **Birthday** and choose the client’s first active date, or turn it off to clear the date. Choose **Save Profile**. The start date limits when you can make new bookings for this client. Existing bookings keep their dates.
+Next to **Birthday** or **Start date**, click **Choose Date…** or click the date you want to change. Click a day to choose it. With the keyboard, use the arrow keys to move through the calendar, Page Up or Page Down to move by a year, and Space to choose. Press Escape to close the picker and keep the previous value.
 
-![The Mac profile editor shows Birthday and Start date immediately above Notes.](images/mac-client-profile-dates.png "Choose Start date to set the client’s first active date.")
+To remove a date, click **Clear** beside it. Choose **Save Profile** to keep your changes. New bookings must be on or after the start date. Existing bookings keep their dates.
+
+![The Mac profile editor shows one date field with Choose Date and the other with a date and Clear.](images/mac-client-profile-dates.png "Use Choose Date… to set a date. Use Clear to remove a saved date.")
 
 To keep a document handy, use the plus beside **Files** and choose the file on this Mac. Under **URLs**, use the plus for a web address. Give each link a name you’ll recognize and save the profile. Click the name on the card to open it. You can also open the links from **Files** or **URLs** on a booked Day card when available.
 

@@ -54,11 +54,13 @@ On a member’s card, choose **Edit** beside the group. Add a new regular, or ch
 
 To change who pays, choose **Transfer** beside **Owner** on the member’s card, select an active member, and choose **Transfer Ownership**. Do this before removing or archiving the current owner. If a group shows **Choose Owner**, pick its usual payer there. New group quotes use the owner’s price plan. A transfer changes who covers visits whose payer hasn’t been recorded yet. An earlier unpaid visit still belongs to its recorded payer.
 
+Look next to **Owner** for the group’s **Default session length**. SlotIt fills in that length when you start a booking for the group.
+
 ## When the group stops meeting
 
 On a member’s card, choose **Disband** beside the group. Check the booked visits that will be cancelled, including any locked times, and the repeats that will end. If a visit needs review, open it in Calendar first. If there are unassigned group sessions, choose **Assign Existing Group Sessions…** to give them to a person. Each assignment saves as you make it.
 
-Choose **Disband Group** when you’re ready. The group’s future bookings and repeats end. Visits already underway, past attendance, and each person’s balance stay available. You can find the former group under **Past Groups** on a member’s card.
+Choose **Disband Group** when you’re ready. The group’s future bookings and repeats end. Visits already underway, past attendance, and each person’s balance stay available. Open the group under **Past Groups** on a member’s card to see who belonged to it, its owner, and its saved session length.
 
 ## Review a disputed group change
 

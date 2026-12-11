@@ -20,7 +20,7 @@ Right-click the booked visit in **Day** and choose **Attendees**. Check the peop
 
 ![In the Mac Attendees sheet, Avery and the drop-in Robin are checked, and Blair is unchecked. Attendance recorded remains on.](images/mac-attendees-correction.png "Check the people who came before you choose Save.")
 
-The number beside a saved check shows how many people attended, including guests. Named drop-ins can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), recording attendance uses no sessions.
+After you save, **Drop-in:** on the Day card lists the extra attendees who came. Someone without a client card appears as **Guest**. **$!** beside a drop-in’s name means they still owe for their own session. The number beside the saved check counts everyone who came. Named drop-ins can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), recording attendance uses no sessions.
 
 ### If you track payments
 
@@ -71,10 +71,6 @@ If you see **Review Moved Visit…**, compare the original and new time with the
 When **Review Billing Conflict…** appears in the attendance editor, compare the saved rates or charging policies before recording the outcome. If **Review Payment…** opens with competing payment decisions, compare which receipt, payer or no-charge choice belongs to this visit before saving.
 
 ![Review Billing Conflict shows two visit rates under Account defaults.](images/mac-billing-policy-conflict.png "Choose which value to keep. If another setting needs review, SlotIt opens it after you save.")
-
-For a cancellation saved on one device and a move saved on another, open the moved visit’s menu in Day. Check the session change beside **Clear cancellation outcome** before choosing it.
-
-![Taylor’s moved 11 a.m. booking has a Day menu with Clear cancellation outcome and a one-session return.](images/mac-clear-cancellation-outcome.png "Check the return before clearing the cancellation. The visit keeps its booked time.")
 
 If an overlapping group booking offers **Clear Attendance…**, review the returned session and clear attendance first. Then reopen the schedule review to move or cancel that booking.
 

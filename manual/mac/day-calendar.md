@@ -24,6 +24,8 @@ In **Month**, each date shows as many visits as fit. When there are more, the cl
 
 In **Week** or **Month**, double-click a date to open it in **Day**. Double-click a visit to select it and bring it into view in Day. You can also focus the date or visit and press Return.
 
+**Day** and **Week** show the names of active clients with a birthday on the date you’re viewing, even if they have no visit. A visit with that client, including as a drop-in, also shows a gift. In **Month**, open a date marked with a gift to see whose birthday it is. Birthday marks follow your client filter. In years without February 29, those birthdays appear on March 1.
+
 In **Year**, click a date to select it. With Year focused, press Left or Right to move one day, or Up or Down to move one week. Press Return or double-click the date to open it in **Month**.
 
 ![Year view with December 2 circled in red as today and December 1 shaded after selection with an arrow key.](images/calendar-year.png "Press Return to open the shaded date in Month.")
@@ -51,6 +53,8 @@ A standing visit appears on each date it’s due. Looking at the calendar leaves
 Right-click a Day visit and choose **Open Client** to open the solo client or the group owner. Choose **Back** or press **⌘[** to return to that visit.
 
 Use the circle at the far right of the card to [record expected attendance](attendance.md#mark-sam-as-attended). Right-click a visit for **Attendees**, schedule changes, and any review the visit needs. Look for **$!** beside the visit name when a payment is due.
+
+After you save attendance, look under **Drop-in:** on the visit card to see which extra attendees came.
 
 ## Move an appointment
 

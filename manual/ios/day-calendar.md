@@ -12,7 +12,11 @@ Tap **Filter by client**, the circle with three lines, in **Day**, **Week**, **M
 
 The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Tap **Clear client filter** to the left of the filled filter button to see every client again. If the button is tucked away, look under **More**.
 
+**Day** and **Week** show the names of active clients with a birthday on the date you’re viewing, even if they have no visit. A visit with that client, including as a drop-in, also shows a gift. In **Month**, open a date marked with a gift to see whose birthday it is. Birthday marks follow your client filter. In years without February 29, those birthdays appear on March 1.
+
 ![Day shows Sam’s previous-note clock and empty attendance circle, Robin’s saved check, an open time with a plus, and a padlock by Morgan’s name.](images/ios-day-calendar-sample.png "Use the circle to record attendance and the plus to book an open time.")
+
+![At a larger text size, Day shows Sam’s empty attendance circle, Robin’s saved check, and a plus beside the noon opening.](images/ios-day-large-text.png "Tap the open time or its plus to start a booking at noon.")
 
 ## Book and move an appointment
 
@@ -36,13 +40,15 @@ A standing visit appears on each date it’s due. Viewing the date leaves the vi
 
 Tap a Day card to open its details. Day scrolls to bring the panel into view. Use **Attendees** to plan a future roster, include a drop-in, or correct a saved visit. For a flagged visit, choose the review shown in its details. [Record or correct attendance](attendance.md#mark-sam-as-attended) with the circle at the far right. When you track payments, the balance can appear beside the time. **$!** beside the visit name means payment is due.
 
+After you save attendance, look under **Other attendees:** on the visit card to see which extra attendees came.
+
 Open the visit’s **…** menu and tap **Open Client** to open the booked client or group owner. Tap **Back** to return to the visit. Choose **Web Links**, when shown, to open a saved link. Use **Menu → Clients** from a card or History to go straight to the client list.
 
 ## Move an appointment
 
 To move an unlocked visit without saved attendance on the same day, touch and hold its card in **Day** until it lifts. Drag it up or down on the temporary grid. Check the proposed start, which moves in 15-minute steps, and release at the time you want. This moves only that occurrence. To put it back, choose **Calendar actions → Undo Move Visit**. Tap **More** if needed.
 
-![Sam’s visit is lifted on the temporary time grid, with 11:45 a.m. to 12:45 p.m. shown as the proposed time.](images/ios-press-and-drag-visit.png "Check the proposed time above the grid before you release the visit.")
+![Sam’s visit is lifted on the temporary time grid, with 10:30 a.m. to 11:30 a.m. shown above it.](images/ios-press-and-drag-visit.png "Check the proposed time above the grid before you release the visit.")
 
 For a precise start time, a different date, or to move a visit with VoiceOver, tap the card and choose **Edit Visit…** in its details. For a repeat, leave **Apply Changes To** on **This Visit** to change one date. If you see a padlock beside the name, choose **Unlock Time** from **…** before moving it. Set the date, start time and duration, then tap **Save**. If a review opens, check the proposed times before tapping **Save Move** or **Move and Keep Both Visits**.
 

@@ -10,6 +10,8 @@ Turn on **Needs Attention** to see people with a visit to check now. The count i
 
 ![The iPhone Clients list is filtered to Needs Attention and shows one client with a red dot.](images/ios-clients-needs-attention.png "Tap the switch again to see the full client list.")
 
+A gift beside a client’s name marks their birthday today. If they also have a visit to check, you’ll see the red dot alongside the gift.
+
 On the card, **Available Sessions** shows what the person has left. Tap **Purchase History** to review payments or transfers. Tap a group to see who’s in it, then use **Back** to return to the card.
 
 ![An iPhone client profile shows Menu in the upper-left corner and Back and Forward in the lower-left corner.](images/ios-client-profile-navigation.png "Use Menu to switch views or Back to return to the previous screen.")
@@ -48,7 +50,7 @@ Tap **Edit Profile**. Update contact details, **Notes** or the **Price plan**. C
 
 ![On iPhone, the Edit Profile form shows Name, Sessions and Contact in that order.](images/ios-client-profile.png "Set the default session length and price plan under Sessions. Tap Save to apply changes.")
 
-Turn on **Start date** near **Birthday** to set the client’s first active date. To clear the date, turn it off and tap **Save**. Existing bookings keep their dates.
+Turn on **Birthday** or **Start date**, tap the date that appears, and choose the day. To remove a date, turn its switch off. Tap **Save** to keep your changes. New bookings must be on or after the start date. Existing bookings keep their dates.
 
 For a web page, scroll to **Web Links → Add Web Link**. Enter a name and address, then tap **Save**. Tap the link on the card to open it.
 

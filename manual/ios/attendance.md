@@ -22,7 +22,7 @@ Tap the body of a Day card to open the attendance panel. Day scrolls to bring th
 
 ![Day shows Avery and the drop-in Robin checked and Blair unchecked. The payer count and symbol are beside Robin’s name.](images/ios-group-attendance.png "Check who came and who pays before tapping the save circle.")
 
-The number beside a saved check shows how many people attended, including guests. A named drop-in can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), saving records who came and uses no sessions.
+After you save, **Other attendees:** on the Day card lists the extra attendees who came. Someone without a client card appears as **Guest**. **$!** beside a drop-in’s name means they still owe for their own session. The number beside the saved check counts everyone who came. A named drop-in can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), saving records who came and uses no sessions.
 
 ### If you track payments
 
