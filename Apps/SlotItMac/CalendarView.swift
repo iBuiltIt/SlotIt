@@ -1105,6 +1105,7 @@ struct CalendarView: View {
 
 private struct DayTimeline: View {
     @Environment(\.tracksPayments) private var tracksPayments
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     let practice: CalendarPractice
     let day: DateInterval
     let calendar: Calendar
@@ -2132,7 +2133,9 @@ private struct DayTimeline: View {
                             birthday: String? = nil) -> some View {
         let remaining = remaining(for: card)
         return HStack(spacing: 8) {
-            if isRepeating(card) { CalendarRepeatIcon() }
+            if isRepeating(card) && (card.isPaused || differentiateWithoutColor) {
+                CalendarRepeatIcon()
+            }
             cardDetails(name: card.name, status: bookingStatusLabels(for: card, outcome: outcome), time: card.time,
                         compact: compact, locked: confirmed, attendedCount: showsAttendanceMark ? outcome?.attendedCount ?? 0 : 0,
                         paymentDue: tracksPayments && outcome?.hasPaymentIssue == true,

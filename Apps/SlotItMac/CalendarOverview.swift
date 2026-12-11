@@ -313,6 +313,8 @@ private func calendarOverviewClock(_ calendar: Calendar) -> Date.VerbatimFormatS
 }
 
 private struct CalendarOverviewAppointmentRow: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
     enum Style {
         case week, month, monthStacked
 
@@ -400,7 +402,7 @@ private struct CalendarOverviewAppointmentRow: View {
     private var visitIcon: some View {
         if appointment.isPaused {
             Image(systemName: "pause.circle").foregroundStyle(.secondary).accessibilityHidden(true)
-        } else if appointment.isRepeating {
+        } else if appointment.isRepeating && differentiateWithoutColor {
             CalendarRepeatIcon()
         }
     }

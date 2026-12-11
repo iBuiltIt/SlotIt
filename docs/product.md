@@ -37,6 +37,10 @@ data, backend paths, and native conflict reviews for those records.
   Moving or resizing requires fresh agreement and keeps the old confirmation
   in history. Cancellation preserves the dated identity. Reinstatement checks
   current occupancy. A batch commit covers at most seven consecutive dates.
+- Day, Week, and Month use blue for one-time visits and purple for repeating
+  visits, including repeats moved to a different time. Coloured visits show
+  the repeat icon when **Differentiate Without Color** is on. Accessible visit
+  labels name recurrence in either setting.
 - In Mac Week, right-click an eligible visit and choose **Remove This Visit…**.
   On iPhone, the minus button opens the same confirmation for an eligible
   future visit in Week or Month. Show the full name, date, and time. Remove

@@ -4,6 +4,14 @@ Updated 2026-12-10.
 
 ## Current focus
 
+- Day, Week, and Month use purple for repeating visits and blue for one-time
+  visits on Mac and iPhone. Coloured repeats show their arrows when
+  **Differentiate Without Color** is on. The Mac verification build showed
+  the same room for the client name on both types of visit in a narrow Week.
+  Mac accessibility labels and two iPhone simulator tests covered recurrence
+  in Day, Week, and Month. On the iPhone simulator, turning on the setting
+  brought the arrows back in Day and Month while the recurrence label stayed
+  available. The owner’s walkthrough is pending.
 - Mac Day sizes **Booking conflicts** to the visible rows and scrolls when
   the list exceeds its height limit. The Mac verification build showed a
   compact single conflict, opened the last of eight after scrolling, and
@@ -118,8 +126,8 @@ Updated 2026-12-10.
   illustrations. They cover calendar birthdays and saved drop-ins. Mac Help
   also covers the profile date picker, where to find the group’s default
   session length, and how to review payment from Day. The illustrations use
-  disposable workspaces with fake data. The [Help backlog](help.md#open-help-work)
-  is clear.
+  disposable workspaces with fake data. The
+  [Help backlog](help.md#open-help-work) lists the repeat icon updates.
 
 ## Approved work
 

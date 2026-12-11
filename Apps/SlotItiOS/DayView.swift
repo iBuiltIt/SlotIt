@@ -5,6 +5,7 @@ import UIKit
 
 struct DayView: View {
     @Environment(\.tracksPayments) private var tracksPayments
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     let practice: PhonePractice
     let selectedVisit: UUID?
     let dataRevision: Int
@@ -1173,10 +1174,13 @@ struct DayView: View {
                             showsAttendanceMark: Bool = true, remainingCredit: Int? = nil, singleLine: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
-                if isRepeating { PhoneCalendarRepeatIcon() }
+                if isRepeating && (isPaused || differentiateWithoutColor) {
+                    PhoneCalendarRepeatIcon()
+                }
                 if let titleIcon { Image(systemName: titleIcon).accessibilityHidden(true) }
                 if let birthday { BirthdaySymbol(phrase: birthday).font(.caption) }
-                entryTitle(name, isLocked: isLocked, attendedCount: attendedCount, paymentDue: paymentDue,
+                entryTitle(name, isRepeating: isRepeating, isLocked: isLocked,
+                           attendedCount: attendedCount, paymentDue: paymentDue,
                            showsAttendanceMark: showsAttendanceMark)
             }
             .font(.headline)
@@ -1203,10 +1207,11 @@ struct DayView: View {
         return Text("\(range) · \(quantity)").accessibilityLabel("\(range), \(count) \(units) remaining")
     }
 
-    private func entryTitle(_ name: String, isLocked: Bool, attendedCount: Int, paymentDue: Bool,
-                            showsAttendanceMark: Bool) -> some View {
+    private func entryTitle(_ name: String, isRepeating: Bool, isLocked: Bool, attendedCount: Int,
+                            paymentDue: Bool, showsAttendanceMark: Bool) -> some View {
         var title = Text(name)
         var spoken = [name]
+        if isRepeating { spoken.append(PhoneCalendarRepeatIcon.label) }
         if isLocked {
             title = Text("\(title) \(VisitLockIndicator.inline)")
             spoken.append(VisitLockIndicator.label)

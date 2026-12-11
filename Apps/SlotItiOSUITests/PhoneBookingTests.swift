@@ -424,8 +424,15 @@ final class PhoneBookingTests: XCTestCase {
         let bookedRepeat = visits(in: app).matching(NSPredicate(format: "label CONTAINS %@", "Robin Example")).firstMatch
         XCTAssertTrue(bookedRepeat.waitForExistence(timeout: 8), app.debugDescription)
         let bookedRepeatID = String(bookedRepeat.identifier.dropFirst("day.visit.".count))
+        XCTAssertTrue(bookedRepeat.label.contains("Repeating appointment"))
+        XCTAssertFalse(oneOff.label.contains("Repeating appointment"))
+        keepScreenshot(app, named: "Day one-time and repeating visits")
 
         labelled("Week", in: app).tap()
+        let weekRepeat = element("calendar.visit.\(bookedRepeatID)", in: app)
+        XCTAssertTrue(weekRepeat.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(weekRepeat.label.contains("Repeating appointment"))
+        keepScreenshot(app, named: "Week one-time and repeating visits")
         removeAndUndoCalendarVisit(oneOffID, name: "Avery Example", period: "Week", in: app)
         removeAndUndoCalendarVisit(bookedRepeatID, name: "Robin Example", period: "Week", in: app)
 
@@ -437,6 +444,8 @@ final class PhoneBookingTests: XCTestCase {
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "calendar.visit.", "Robin Example"
         )).firstMatch
         XCTAssertTrue(projected.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertTrue(projected.label.contains("Repeating appointment"))
+        keepScreenshot(app, named: "Month projected repeating visit")
         let projectedID = String(projected.identifier.dropFirst("calendar.visit.".count))
         removeAndUndoCalendarVisit(projectedID, name: "Robin Example", period: "Month", in: app)
         XCTAssertTrue(tenth.isSelected)

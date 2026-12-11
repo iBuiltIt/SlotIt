@@ -354,6 +354,8 @@ private func phoneBirthdayPlacement(for day: PhoneCalendarProjection.Day, calend
 }
 
 private struct PhoneCalendarRow: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
+
     let row: PhoneCalendarDayRow
     let day: Date
     let calendar: Calendar
@@ -404,7 +406,7 @@ private struct PhoneCalendarRow: View {
 
     private func visitButton(_ visit: PhoneCalendarProjection.Visit) -> some View {
         Button { openDay(day, visit.visitID) } label: {
-            rowContent(title: visit.name, isPaused: visit.status.isPaused) {
+            rowContent(title: visit.name, isPaused: visit.status.isPaused, isRepeating: visit.isRepeating) {
                 Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -414,7 +416,9 @@ private struct PhoneCalendarRow: View {
                     if let phrase = birthdayPhrase(for: visit) {
                         BirthdaySymbol(phrase: phrase).font(.subheadline)
                     }
-                    if visit.isRepeating { PhoneCalendarRepeatIcon() }
+                    if visit.isRepeating && (visit.status.isPaused || differentiateWithoutColor) {
+                        PhoneCalendarRepeatIcon()
+                    }
                     if visit.isLocked {
                         Image(systemName: "lock.fill").accessibilityLabel("Time locked")
                     }
@@ -442,12 +446,15 @@ private struct PhoneCalendarRow: View {
     }
 
     private func rowContent<Details: View, Indicators: View>(
-        title: String, isPaused: Bool = false, @ViewBuilder details: () -> Details,
+        title: String, isPaused: Bool = false, isRepeating: Bool = false, @ViewBuilder details: () -> Details,
         @ViewBuilder indicators: () -> Indicators
     ) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.headline).foregroundStyle(isPaused ? .secondary : .primary)
+                Text(title)
+                    .font(.headline)
+                    .foregroundStyle(isPaused ? .secondary : .primary)
+                    .accessibilityLabel(isRepeating ? "\(title), \(PhoneCalendarRepeatIcon.label)" : title)
                 details()
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -500,7 +507,7 @@ struct PhoneCalendarRepeatIcon: View {
         Self.symbol
             .font(Self.font)
             .foregroundStyle(PhoneCalendarVisitSurface.repeatTint(for: colorScheme))
-            .accessibilityLabel(Self.label)
+            .accessibilityHidden(true)
     }
 }
 
