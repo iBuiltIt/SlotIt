@@ -161,9 +161,8 @@ extension CalendarPractice {
         ClientBirthday.sessionIDs(primary, dropIns: dayAttendeePlans?.dropIns[visitID] ?? [])
     }
 
-    func birthdayPlacement(on date: Date, now: Date, visits: [ClientBirthday.Visit], included clientIDs: Set<UUID>) -> ClientBirthday.Placement {
-        guard calendar.isDate(date, inSameDayAs: now) else { return .none }
-        return .place(birthdayPeople(on: date, included: clientIDs), on: visits)
+    func birthdayPlacement(on date: Date, visits: [ClientBirthday.Visit], included clientIDs: Set<UUID>) -> ClientBirthday.Placement {
+        .place(birthdayPeople(on: date, included: clientIDs), on: visits)
     }
 }
 
@@ -258,7 +257,7 @@ private struct CalendarOverviewDay: Identifiable {
 }
 
 @MainActor
-private func overviewBirthdays(on day: CalendarOverviewDay, now: Date, practice: CalendarPractice,
+private func overviewBirthdays(on day: CalendarOverviewDay, practice: CalendarPractice,
                                included clientIDs: Set<UUID>) -> ClientBirthday.Placement {
     var visits: [ClientBirthday.Visit] = []
     visits.reserveCapacity(day.appointments.count)
@@ -266,7 +265,7 @@ private func overviewBirthdays(on day: CalendarOverviewDay, now: Date, practice:
         visits.append(ClientBirthday.Visit(id: appointment.id, participantIDs: practice.birthdaySessionIDs(
             primary: appointment.participantIDs, visitID: appointment.id)))
     }
-    return practice.birthdayPlacement(on: day.date, now: now, visits: visits, included: clientIDs)
+    return practice.birthdayPlacement(on: day.date, visits: visits, included: clientIDs)
 }
 
 private enum CalendarWeekEntry: Identifiable {
@@ -497,8 +496,7 @@ struct WeekCalendarView: View {
                     let rowsHeight = days.map { day in
                         let entries = entriesByDay[day.id, default: []]
                         let hasMarker = day.date == today
-                        let hasBirthday = !overviewBirthdays(on: day, now: context.date, practice: practice,
-                                                             included: clientIDs).unscheduled.isEmpty
+                        let hasBirthday = !overviewBirthdays(on: day, practice: practice, included: clientIDs).isEmpty
                         let rowCount = entries.count + (hasMarker ? 1 : 0) + (hasBirthday ? 1 : 0)
                         return entries.reduce(hasMarker ? CalendarCurrentTimeMarker.height : 0) { $0 + $1.height }
                             + (hasBirthday ? CalendarWeekBirthdayRow.height : 0)
@@ -510,15 +508,11 @@ struct WeekCalendarView: View {
                             Section {
                                 columns(for: days) { day in
                                     entries(entriesByDay[day.id, default: []], for: day, height: columnHeight,
-                                            now: day.date == today ? context.date : nil, clock: context.date)
+                                            now: day.date == today ? context.date : nil)
                                 }
                             } header: {
                                 VStack(spacing: 0) {
-                                    columns(for: days) { day in
-                                        heading(for: day, isToday: day.date == today,
-                                                birthdays: overviewBirthdays(on: day, now: context.date, practice: practice,
-                                                                             included: clientIDs))
-                                    }
+                                    columns(for: days) { heading(for: $0, isToday: $0.date == today) }
                                     Rectangle().fill(.quaternary).frame(height: 1)
                                 }
                                 .background(.background)
@@ -566,9 +560,8 @@ struct WeekCalendarView: View {
         }
     }
 
-    private func heading(for day: CalendarOverviewDay, isToday: Bool, birthdays: ClientBirthday.Placement) -> some View {
+    private func heading(for day: CalendarOverviewDay, isToday: Bool) -> some View {
         let isSelected = week.calendar.isDate(selection, inSameDayAs: day.date)
-        let birthday = birthdays.isEmpty ? nil : ClientBirthday.phrase(for: birthdays.people)
         return HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(day.date.formatted(dateFormat.weekday(.abbreviated)))
@@ -579,7 +572,6 @@ struct WeekCalendarView: View {
             }
             .accessibilityHidden(true)
             Spacer(minLength: 0)
-            if let birthday { BirthdaySymbol(phrase: birthday) }
             CalendarBlackoutIndicator(blackouts: day.blackouts)
         }
         .frame(height: headingHeight)
@@ -598,12 +590,12 @@ struct WeekCalendarView: View {
     }
 
     private func entries(_ entries: [CalendarWeekEntry], for day: CalendarOverviewDay, height: CGFloat,
-                         now: Date?, clock: Date) -> some View {
-        let birthdays = overviewBirthdays(on: day, now: clock, practice: practice, included: clientIDs)
+                         now: Date?) -> some View {
+        let birthdays = overviewBirthdays(on: day, practice: practice, included: clientIDs)
         let nextEntry = now.flatMap { clock in entries.first { $0.start > clock }?.id }
         return VStack(alignment: .leading, spacing: rowSpacing) {
-            if !birthdays.unscheduled.isEmpty {
-                CalendarWeekBirthdayRow(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
+            if !birthdays.isEmpty {
+                CalendarWeekBirthdayRow(phrase: ClientBirthday.phrase(for: birthdays.people))
             }
             ForEach(entries) { entry in
                 if let now, entry.id == nextEntry {
@@ -630,7 +622,7 @@ struct WeekCalendarView: View {
         .frame(height: height, alignment: .topLeading)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Schedule for \(day.date.formatted(dateFormat.weekday(.wide).month(.wide).day()))")
-        .accessibilityHidden(entries.isEmpty && now == nil && birthdays.unscheduled.isEmpty)
+        .accessibilityHidden(entries.isEmpty && now == nil && birthdays.isEmpty)
     }
 }
 
@@ -741,15 +733,14 @@ struct MonthCalendarView: View {
         let candidates = overflows && isToday ? day.appointments.filter { appointment in
             appointment.time.map { $0.end > now } ?? false
         } : day.appointments
-        let birthdays = overviewBirthdays(on: day, now: now, practice: practice, included: clientIDs)
+        let birthdays = overviewBirthdays(on: day, practice: practice, included: clientIDs)
         return VStack(alignment: .leading, spacing: rowSpacing) {
             heading(for: day, isToday: isToday, isSelected: isSelected, appointmentCount: overflows ? count : 0,
                     birthdays: birthdays)
             ForEach(candidates.prefix(capacity)) { appointment in
                 CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style,
                                                selectDay: { selection = day.date },
-                                               openVisit: { openVisit(appointment.id, day.date) },
-                                               birthday: birthdays.phrase(for: appointment.id))
+                                               openVisit: { openVisit(appointment.id, day.date) })
             }
         }
         .padding(.horizontal, 5)

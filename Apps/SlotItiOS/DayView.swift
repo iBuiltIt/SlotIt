@@ -450,8 +450,8 @@ struct DayView: View {
             } else if let day = currentDay {
                 let entries = displayedEntries(day)
                 let birthdays = birthdayPlacement(for: day, entries: entries)
-                if !birthdays.unscheduled.isEmpty {
-                    BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
+                if !birthdays.isEmpty {
+                    BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.people))
                         .listRowInsets(EdgeInsets(top: 7, leading: 20, bottom: 7, trailing: 20))
                 }
                 if entries.isEmpty {
@@ -480,7 +480,6 @@ struct DayView: View {
     }
 
     private func birthdayPlacement(for day: PhoneDay, entries: [PhoneDay.Entry]) -> ClientBirthday.Placement {
-        guard practice.calendar.isDate(day.date, inSameDayAs: practice.now) else { return .none }
         let people = ClientBirthday.matching(on: AppointmentTime.dayKey(day.date, in: practice.calendar),
                                              candidates: day.birthdayCandidates, included: visibleClientIDs)
         let visits = entries.compactMap { entry -> ClientBirthday.Visit? in

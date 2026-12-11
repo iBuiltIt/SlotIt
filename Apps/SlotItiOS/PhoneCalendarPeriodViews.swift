@@ -21,7 +21,7 @@ struct PhoneCalendarWeekView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(days) { day in
-                        let birthdays = placement(for: day, now: now)
+                        let birthdays = placement(for: day)
                         Button {
                             openDay(day.date, nil)
                         } label: {
@@ -29,9 +29,6 @@ struct PhoneCalendarWeekView: View {
                                 Text(PhoneCalendarLabels.date(day.date, calendar: calendar)).font(.headline)
                                 if calendar.isDate(day.date, inSameDayAs: now) {
                                     Text("Today").foregroundStyle(.red)
-                                }
-                                if !birthdays.isEmpty {
-                                    BirthdaySymbol(phrase: ClientBirthday.phrase(for: birthdays.people))
                                 }
                                 Spacer()
                                 Image(systemName: "chevron.forward").accessibilityHidden(true)
@@ -44,8 +41,8 @@ struct PhoneCalendarWeekView: View {
                         .accessibilityAddTraits(calendar.isDate(day.date, inSameDayAs: selected) ? .isSelected : [])
                         .accessibilityIdentifier("calendar.week.day.\(AppointmentTime.dayKey(day.date, in: calendar))")
                         .id(Self.dayMark(day.date))
-                        if !birthdays.unscheduled.isEmpty {
-                            BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
+                        if !birthdays.isEmpty {
+                            BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.people))
                                 .padding(.bottom, 4)
                         }
 
@@ -73,9 +70,8 @@ struct PhoneCalendarWeekView: View {
         }
     }
 
-    private func placement(for day: PhoneCalendarProjection.Day, now: Date) -> ClientBirthday.Placement {
-        phoneBirthdayPlacement(for: day, now: now, calendar: calendar, candidates: birthdayCandidates,
-                               included: includedClientIDs)
+    private func placement(for day: PhoneCalendarProjection.Day) -> ClientBirthday.Placement {
+        phoneBirthdayPlacement(for: day, calendar: calendar, candidates: birthdayCandidates, included: includedClientIDs)
     }
 }
 
@@ -103,15 +99,11 @@ struct PhoneCalendarMonthView: View {
                 LazyVStack(alignment: .leading, spacing: 12) {
                     grid(now: now).id("month.grid")
                     if let day = days.first(where: { calendar.isDate($0.date, inSameDayAs: selected) }) {
-                        let birthdays = placement(for: day, now: now)
                         Divider()
                         dayHeading(day.date)
-                        if !birthdays.unscheduled.isEmpty {
-                            BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
-                        }
                         ForEach(monthRows(for: day, now: now)) { row in
                                 PhoneCalendarRow(row: row, day: day.date, calendar: calendar, now: now,
-                                                 birthdays: birthdays, openDay: openDay, removeVisit: removeVisit)
+                                                 openDay: openDay, removeVisit: removeVisit)
                                     .id(Self.rowMark(row.id))
                         }
                         if day.visits.isEmpty && day.blackouts.isEmpty {
@@ -163,7 +155,7 @@ struct PhoneCalendarMonthView: View {
                 ZStack {
                     Text("0").hidden().accessibilityHidden(true)
                     HStack(spacing: 2) {
-                        if !placement(for: day, now: now).isEmpty {
+                        if !placement(for: day).isEmpty {
                             Image(systemName: BirthdayMark.symbol)
                                 .foregroundStyle(BirthdayMark.tint)
                                 .accessibilityHidden(true)
@@ -195,16 +187,15 @@ struct PhoneCalendarMonthView: View {
 
     private func dayAccessibilityValue(_ day: PhoneCalendarProjection.Day, isToday: Bool) -> String {
         var parts = isToday ? ["Today"] : []
-        let birthdays = placement(for: day, now: clock())
+        let birthdays = placement(for: day)
         if !birthdays.isEmpty { parts.append(ClientBirthday.phrase(for: birthdays.people)) }
         parts.append(day.visits.count == 1 ? "1 visit" : "\(day.visits.count) visits")
         if !day.blackouts.isEmpty { parts.append("Blackout") }
         return parts.joined(separator: ", ")
     }
 
-    private func placement(for day: PhoneCalendarProjection.Day, now: Date) -> ClientBirthday.Placement {
-        phoneBirthdayPlacement(for: day, now: now, calendar: calendar, candidates: birthdayCandidates,
-                               included: includedClientIDs)
+    private func placement(for day: PhoneCalendarProjection.Day) -> ClientBirthday.Placement {
+        phoneBirthdayPlacement(for: day, calendar: calendar, candidates: birthdayCandidates, included: includedClientIDs)
     }
 
     private func dayHeading(_ date: Date) -> some View {
@@ -354,9 +345,8 @@ private enum PhoneCalendarDayRow: Identifiable {
     }
 }
 
-private func phoneBirthdayPlacement(for day: PhoneCalendarProjection.Day, now: Date, calendar: Calendar,
+private func phoneBirthdayPlacement(for day: PhoneCalendarProjection.Day, calendar: Calendar,
                                     candidates: [ClientBirthday.Candidate], included: Set<UUID>) -> ClientBirthday.Placement {
-    guard calendar.isDate(day.date, inSameDayAs: now) else { return .none }
     let people = ClientBirthday.matching(on: AppointmentTime.dayKey(day.date, in: calendar),
                                          candidates: candidates, included: included)
     let visits = day.visits.map { ClientBirthday.Visit(id: $0.visitID, participantIDs: Array($0.sessionIDs)) }

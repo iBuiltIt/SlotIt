@@ -88,11 +88,12 @@ entry after the revised material is in the generated edition.
 
 - Mac and iPhone Day (`manual/mac/day-calendar.md`, `manual/ios/day-calendar.md`)
   and client details (`manual/mac/client-history.md`, `manual/ios/client-history.md`)
-  should say that a gift marks a client’s birthday on that day only. Day names
-  anyone with no visit at the top. A visit that includes them shows the gift.
-  Week and Month show the gift on today. The Clients list shows it on their
-  row, including when they also need attention. It is not part of Needs
-  Attention. No current picture shows a birthday, so no screenshot is waiting.
+  should say that Day and Week name a client’s birthday on that date whenever
+  you open it. A visit that includes them also shows a gift. Month shows the
+  gift on the date, and opening the day shows the names. The Clients list
+  shows the gift on their row only on the birthday, including when they also
+  need attention. It is not part of Needs Attention. No current picture shows
+  a birthday, so no screenshot is waiting.
 - Mac Day (`manual/mac/day-calendar.md` and `manual/mac/attendance.md`) and
   iPhone Day (`manual/ios/day-calendar.md` and `manual/ios/attendance.md`)
   should say that a saved visit still names the drop-ins who came. Mac uses

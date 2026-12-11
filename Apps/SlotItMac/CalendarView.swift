@@ -562,7 +562,6 @@ struct CalendarView: View {
     }
 
     private func holdBirthdayPhrase(_ hold: BookingHold) -> String? {
-        guard practice.calendar.isDate(day, inSameDayAs: .now) else { return nil }
         let named = practice.birthdayPeople(on: day, included: clientFilter.applied)
             .filter { hold.participantIDs.contains($0.clientID) }
         return named.isEmpty ? nil : ClientBirthday.phrase(for: named)
@@ -1267,7 +1266,7 @@ private struct DayTimeline: View {
         }
         let timelineHeight = position(of: bounds.end, from: bounds.start) + (gap?.height ?? 0) + 12
         let unplaced = proposals.map(\.visit).filter { $0.time == nil }
-        let birthdays = birthdayPlacement(now: now)
+        let birthdays = birthdayPlacement()
         return ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 GeometryReader { geometry in
@@ -1383,10 +1382,10 @@ private struct DayTimeline: View {
         .accessibilityLabel("Day timeline")
         .coordinateSpace(.named(CoordinateSpace.viewport))
         .safeAreaInset(edge: .top, spacing: 0) {
-            if !allDay.isEmpty || timed.count > 1 || !birthdays.unscheduled.isEmpty {
+            if !allDay.isEmpty || timed.count > 1 || !birthdays.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
-                    if !birthdays.unscheduled.isEmpty {
-                        BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.unscheduled))
+                    if !birthdays.isEmpty {
+                        BirthdayBanner(phrase: ClientBirthday.phrase(for: birthdays.people))
                     }
                     ForEach(allDay) { occurrence in
                         blackoutButton(occurrence, allDay: true)
@@ -1668,7 +1667,7 @@ private struct DayTimeline: View {
         .id(visit.id)
     }
 
-    private func birthdayPlacement(now: Date) -> ClientBirthday.Placement {
+    private func birthdayPlacement() -> ClientBirthday.Placement {
         var visits: [ClientBirthday.Visit] = []
         visits.reserveCapacity(appointments.count + proposals.count + birthdayHolds.count)
         for appointment in appointments {
@@ -1680,7 +1679,7 @@ private struct DayTimeline: View {
                 primary: preview.visit.slot.participantIDs, visitID: preview.visit.id)))
         }
         visits.append(contentsOf: birthdayHolds)
-        return practice.birthdayPlacement(on: day.start, now: now, visits: visits, included: includedClientIDs)
+        return practice.birthdayPlacement(on: day.start, visits: visits, included: includedClientIDs)
     }
 
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval,
