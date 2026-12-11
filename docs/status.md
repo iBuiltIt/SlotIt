@@ -122,12 +122,10 @@ Updated 2026-12-10.
   scroll position in iPhone History. On iPhone 13 some longer time ranges
   still wrap when the balance is shown. Shared checks covered recovery after
   clearing drop-in attendance and review for competing outcomes.
-- Both Help editions were regenerated from the current chapters and
-  illustrations. They cover calendar birthdays and saved drop-ins. Mac Help
-  also covers the profile date picker, where to find the group’s default
-  session length, and how to review payment from Day. The illustrations use
-  disposable workspaces with fake data. The
-  [Help backlog](help.md#open-help-work) lists the repeat icon updates.
+- Both Help editions explain the appointment colours and
+  **Differentiate Without Color**. The moved visit caption and twelve
+  illustrations show the current cards with fake appointments. Both editions
+  were regenerated, and the [Help backlog](help.md#open-help-work) is clear.
 
 ## Approved work
 

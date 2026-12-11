@@ -14,7 +14,9 @@ Choose **Filter by client**, the circle with three lines, in **Day**, **Week**, 
 
 The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Click **Clear client filter** to the right of the filled filter button to see every client again.
 
-Scroll to see the rest of a busy week. Timed blackouts appear among the visits with their start and end times. In **Day**, **Week**, and **Month**, one-time visits are blue. Repeating visits are purple and have a repeat symbol, even if you’ve moved one to a different time.
+Scroll to see the rest of a busy week. Timed blackouts appear among the visits with their start and end times.
+
+In **Day**, **Week**, and **Month**, blue marks a one-time visit and purple marks a repeat. A repeat stays purple if you move it to a different time. Turn on **Differentiate Without Color** in your Mac’s Accessibility settings to add the repeat symbol to purple visits.
 
 In **Day** and **Week**, a red dot and dotted line mark the current time. **Today** in Day brings that line into view. **Week**, **Month**, and **Year** circle today’s date in red.
 
@@ -58,9 +60,9 @@ After you save attendance, look under **Drop-in:** on the visit card to see whic
 
 ## Move an appointment
 
-To move a visit to another time on the same day, drag its card up or down in **Day**. For example, drag Sam’s Wednesday visit from 3 p.m. to 4 p.m. The start time moves in 15-minute steps. Release the card at 4 p.m. to change just that Wednesday. Next Wednesday still shows 3 p.m.
+To move a visit to another time on the same day, drag its card up or down in **Day**. For example, drag Sam’s Thursday visit from 3 p.m. to 4 p.m. The start time moves in 15-minute steps. Release the card at 4 p.m. to change just that Thursday. Next Thursday still shows 3 p.m.
 
-![Day calendar with Sam Reed’s full-width purple card at 4 p.m., a repeat symbol on the card, and the red current-time marker below it.](images/calendar-move.png "After the move, Sam’s card lines up with 4 p.m. The repeat symbol shows that it’s part of the standing schedule.")
+![Day calendar with Sam Reed’s purple card lined up with 4 p.m.](images/calendar-move.png "Sam’s card stays purple after the move because the visit is part of a repeating schedule.")
 
 If the time you want is out of view, hold the card near the top or bottom of the calendar to scroll. Press Escape before you release it if you change your mind. If moving the visit would shift other bookings, SlotIt shows their old and new times. Choose **Save moves** to accept them or **Cancel** to keep the original times. A locked visit stays put. If it’s in the way, choose another time.
 

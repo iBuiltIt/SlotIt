@@ -86,27 +86,4 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-- Mac, **Find a visit or change the schedule**. Explain that blue marks a
-  one-time visit, purple marks a repeat, and **Differentiate Without Color**
-  shows the repeat symbol on tinted visits. Update the move caption to
-  identify the moved repeat by its purple card.
-  - `calendar-week.png` and `mac-remove-week-visit.png` should show the purple
-    repeat without arrows, with the Week filter or removal menu as shown.
-  - `calendar-move.png` should show the moved purple 4 p.m. card without
-    arrows. `mac-blackout-lock-resumed.png` should show Taylor's purple
-    repeat without arrows and Morgan's lock beside the name.
-- iPhone, **Find a visit or change the schedule**. Explain the blue and purple
-  visit colours and the **Differentiate Without Color** setting.
-  - `ios-day-calendar-sample.png` and `ios-day-large-text.png` should show
-    Sam's purple card without arrows at their respective text sizes.
-  - `ios-blackout-lock-resumed.png` and `ios-skipped-blackout.png` should
-    show Taylor's purple card without arrows, with Morgan's lock or the
-    restore prompt visible as shown.
-- iPhone, **Record attendance and add a note**. In `ios-visit-actions.png`
-  and `ios-group-attendance.png`, show Sam's purple card without arrows with
-  the visit menu or expanded attendance roster open.
-- iPhone, **Follow up on a visit**. In `ios-day-payment-actions.png`, keep
-  the payment action visible and show the surrounding purple cards without
-  arrows.
-- iPhone, **Set up SlotIt**. In `ios-workspace-menu-large-text.png`,
-  show the workspace menu over Sam's purple card without arrows.
+No pending chapter or screenshot updates.

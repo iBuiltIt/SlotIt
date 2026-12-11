@@ -6,6 +6,8 @@ Tap **Menu → Calendar** and choose **Day**, **Week**, **Month**, or **Year**. 
 
 Use the arrows beside or below the date to move through the current period. Tap the date to jump to another day. Tap **Today** to return to the current date.
 
+In **Day**, **Week**, and **Month**, blue marks a one-time visit and purple marks a repeat. A repeat stays purple if you move it to a different time. Turn on **Differentiate Without Color** in your iPhone’s Accessibility settings to add the repeat symbol to purple visits.
+
 ![The iPhone Month view shows the four period buttons and client filter above the selected date. Future visits have a minus button at the right.](images/ios-calendar-periods.png "In Month, tap a date to see the visits you can open or remove.")
 
 Tap **Filter by client**, the circle with three lines, in **Day**, **Week**, **Month**, or **Year**. Tap **More** first if the button is tucked away. Search by name or nickname among active clients. Tap the names you want. They turn blue. Tap the filter button again to close the list and apply your choice.
