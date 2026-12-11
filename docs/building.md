@@ -184,14 +184,13 @@ python3 tools/build-cache.py xcode iphone-release -- \
 ```
 
 For the command-line upload, make an export options plist with the following
-settings. They upload to internal TestFlight and keep the build number you
-chose.
+settings. They keep the build number you chose.
 
 | Key | Value |
 | --- | --- |
 | `method` | `app-store-connect` |
 | `destination` | `upload` |
-| `testFlightInternalTestingOnly` | `true` (Boolean) |
+| `testFlightInternalTestingOnly` | `true` for internal-only builds, `false` when approved for external testing (Boolean) |
 | `iCloudContainerEnvironment` | `Production` |
 | `manageAppVersionAndBuildNumber` | `false` (Boolean) |
 
@@ -225,6 +224,15 @@ Upload the iPhone archive for `dev.slotit.SlotIt.iOS`. Assign both builds
 manually to **Owner Verification** in App Store Connect. Update with
 TestFlight and check that an existing fake visit kept its date, time, and
 note. Verify an edit reaches the other platform.
+
+### Private external TestFlight
+
+Use the **External Testers** group on each app record for approved testers.
+Add their addresses in App Store Connect. Fill in **Test Information** and
+**What to Test**, then submit the external build to TestFlight App Review.
+Use **Automatically notify testers** to send the invitations when Apple
+approves the build. Ask testers to use fake records during the trial.
+[Apple’s external testing guide](https://developer.apple.com/help/app-store-connect/test-a-beta-version/invite-external-testers/)
 
 ## Notarize a Mac distribution build
 

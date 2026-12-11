@@ -137,12 +137,14 @@ Updated 2026-12-10.
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
-- TestFlight is the owner's update path on both platforms. The Mac and
-  iPhone 0.1 (5) builds include the updated Help and are available to
-  **Owner Verification**. The owner tried 0.1 (5) on both devices and
-  confirmed the updated Help looks good. Production iCloud is approved
-  for a private trial with fake records. External testing, public release,
-  and further production schema promotion each need separate approval.
+- TestFlight 0.1 (6) is available to **Owner Verification** on Mac and
+  iPhone. Both archives include the updated Help and were signed for
+  production iCloud. The Mac archive includes Apple silicon and Intel.
+  The walkthrough on the matching TestFlight installs is pending. Both
+  builds are waiting for TestFlight App Review for the two approved
+  **External Testers**, with automatic invitations on approval. Use fake
+  records in this private trial. Public release and further production
+  schema promotion each need separate approval.
   [TestFlight procedure](building.md#testflight-updates)
 - Use [SlotIt Test](building.md#try-the-shared-test-workspace) for signed
   checks with fake records. The existing signing team, Apple Account,
