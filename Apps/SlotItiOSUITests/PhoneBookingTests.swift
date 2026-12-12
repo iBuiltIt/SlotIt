@@ -2798,3 +2798,86 @@ extension PhoneBookingTests {
         XCTAssertTrue(isReachable(), app.debugDescription)
     }
 }
+
+extension PhoneBookingTests {
+    @MainActor
+    private func openPricing(in app: XCUIApplication) {
+        openWorkspacePage("Settings", in: app)
+        labelled("Pricing", in: app).tap()
+        XCTAssertTrue(element("pricing-maximum-people", in: app).waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func revealPrice(_ field: XCUIElement, in app: XCUIApplication) {
+        let bottom = app.buttons["sheet.back"].frame.minY
+        if field.frame.maxY > bottom {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.8 * bottom / app.frame.height))
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.4 * bottom / app.frame.height))
+            start.press(forDuration: 0.1, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+    }
+
+    @MainActor
+    func testPlanPricesByDurationAndGroupSize() {
+        let app = launchSamplePractice(priced: true)
+        openPricing(in: app)
+        let duration = app.textFields["pricing-new-duration"]
+        duration.tap()
+        duration.typeText("45")
+        element("pricing-add-duration", in: app).tap()
+        let plan = labelled("Example Rates", in: app)
+        revealPurchaseControl(plan, in: app).tap()
+        let solo = app.textFields["pricing-rate-45-1"]
+        let pair = app.textFields["pricing-rate-45-2"]
+        let hour = app.textFields["pricing-rate-60-2"]
+        XCTAssertTrue(solo.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(pair.label, "Total price for 45 min, 2 people in CAD")
+        XCTAssertEqual(hour.value as? String, "90.00")
+        keepScreenshot(app, named: "Prices by duration and group size")
+        solo.tap()
+        solo.typeText("45")
+        revealPrice(pair, in: app)
+        pair.tap()
+        pair.typeText("0")
+        let shortSession = app.buttons["pricing-duration-45"]
+        shortSession.tap()
+        XCTAssertTrue(pair.waitForNonExistence(timeout: 3))
+        revealPrice(hour, in: app)
+        hour.tap()
+        hour.typeText("95")
+        XCTAssertEqual(hour.value as? String, "95")
+        app.buttons["sheet.back"].tap()
+        element("save-pricing", in: app).tap()
+        XCTAssertTrue(element("pricing-saved", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        app.navigationBars["Pricing Settings"].buttons["Done"].tap()
+        labelled("Pricing", in: app).tap()
+        XCTAssertTrue(plan.waitForExistence(timeout: 5))
+        plan.tap()
+        XCTAssertTrue(solo.waitForExistence(timeout: 5))
+        XCTAssertEqual(solo.value as? String, "45.00")
+        XCTAssertEqual(pair.value as? String, "0.00")
+        XCTAssertEqual(app.textFields["pricing-rate-45-3"].value as? String, "Enter price")
+        XCTAssertEqual(hour.value as? String, "95.00")
+        keepScreenshot(app, named: "Reopened prices")
+    }
+
+    @MainActor
+    func testSoloPlanPriceAtLargestText() {
+        let app = launchSamplePractice(priced: true, atLargestText: true)
+        openPricing(in: app)
+        let capacity = app.textFields["pricing-maximum-people"]
+        // At this size the label and number occupy separate lines in one accessibility frame.
+        capacity.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.83)).tap()
+        capacity.typeText("1")
+        revealPurchaseControl(labelled("Example Rates", in: app), in: app).tap()
+        let solo = app.textFields["pricing-rate-60-1"]
+        XCTAssertTrue(solo.waitForExistence(timeout: 5))
+        revealPrice(solo, in: app)
+        XCTAssertEqual(solo.label, "Total price for 60 min, 1 person in CAD")
+        XCTAssertFalse(app.textFields["pricing-rate-60-2"].exists)
+        keepScreenshot(app, named: "Solo price at largest text")
+        solo.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)).tap()
+        solo.typeText("65")
+        XCTAssertEqual(solo.value as? String, "65")
+    }
+}

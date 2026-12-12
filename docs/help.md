@@ -88,3 +88,7 @@ entry after the revised material is in the generated edition.
 
 - iPhone Day Calendar and Purchases: explain that tapping a filled number
   field selects the whole value for replacement.
+- In iPhone **Set up SlotIt**, explain how to enter the total session price
+  beside each group size and tap a duration to show or hide its prices.
+  Replace `ios-pricing-plan-navigation.png` with Example Rates showing the
+  duration, currency, editable prices by group size, and Back and Forward.

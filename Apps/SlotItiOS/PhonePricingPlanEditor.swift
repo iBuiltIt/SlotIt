@@ -9,17 +9,8 @@ struct PhonePricingPlanEditor: View {
     let canEdit: Bool
     let remove: () -> Void
 
-    @State private var duration: Int?
-    @State private var peopleText = "1"
-    @FocusState private var editingRate: Bool
-
-    private var activeDuration: Int? { duration ?? durations.first }
-
-    private var activeRate: PhonePricingDraft.Rate? {
-        guard let activeDuration, let people = PhonePricingNumber.whole(peopleText), let capacity,
-              people >= 1, people <= capacity else { return nil }
-        return PhonePricingDraft.Rate(minutes: activeDuration, people: people)
-    }
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var expandedDurations: [Int: Bool] = [:]
 
     var body: some View {
         Form {
@@ -31,12 +22,8 @@ struct PhonePricingPlanEditor: View {
                     .accessibilityIdentifier("pricing-plan-name")
             }
             .disabled(!canEdit)
-            rateEditor
+            sessionPrices
                 .disabled(!canEdit)
-            if !plan.rates.isEmpty {
-                enteredRates
-                    .disabled(!canEdit)
-            }
             Section {
                 Button("Remove Plan", role: .destructive, action: remove)
                     .disabled(!canEdit)
@@ -44,61 +31,102 @@ struct PhonePricingPlanEditor: View {
         }
         .navigationTitle(plan.title)
         .navigationBarTitleDisplayMode(.inline)
-        .onChange(of: durations) { _, available in
-            if let duration, !available.contains(duration) { self.duration = available.first }
-        }
+        .scrollDismissesKeyboard(.interactively)
     }
 
-    private var rateEditor: some View {
-        Section {
-            if durations.isEmpty {
+    @ViewBuilder
+    private var sessionPrices: some View {
+        if durations.isEmpty {
+            Section("Session Prices") {
                 Text("Add a session length in Pricing Settings.").foregroundStyle(.secondary)
-            } else {
-                Picker("Duration", selection: Binding(get: { activeDuration }, set: { duration = $0 })) {
-                    ForEach(durations, id: \.self) { minutes in Text("\(minutes) minutes").tag(Optional(minutes)) }
-                }
-                TextField("People per session", text: $peopleText).keyboardType(.numberPad)
-                    .accessibilityIdentifier("pricing-rate-people")
-                if let activeRate {
-                    TextField("Price (\(currency.code))", text: priceBinding(activeRate))
-                        .keyboardType(.decimalPad)
-                        .focused($editingRate)
-                        .accessibilityLabel("Price for \(rateLabel(activeRate)) in \(currency.code)")
-                        .accessibilityIdentifier("pricing-rate-amount")
-                } else if let capacity {
-                    Text("Enter from 1 to \(capacity.formatted()) people.").foregroundStyle(.secondary)
-                } else {
-                    Text("Set the maximum people per session in Pricing Settings.").foregroundStyle(.secondary)
+            }
+        } else if let capacity {
+            ForEach(durations, id: \.self) { minutes in
+                let initiallyOpen = minutes == durations.first || capacity <= 12 / durations.count
+                let expanded = durations.count == 1 || (expandedDurations[minutes] ?? initiallyOpen)
+                Section {
+                    if expanded {
+                        ForEach(1...capacity, id: \.self) { people in
+                            priceRow(.init(minutes: minutes, people: people))
+                        }
+                    }
+                } header: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if minutes == durations.first {
+                            Text("Session Prices")
+                            if capacity > 1 {
+                                Text("Enter the total price for each group size.")
+                                    .font(.footnote)
+                            }
+                        }
+                        durationHeader(minutes, expanded: expanded)
+                    }
+                    .textCase(nil)
+                } footer: {
+                    if minutes == durations.last {
+                        Text("Leave a price blank if you don’t offer that session. Enter 0 for a free session.")
+                    }
                 }
             }
-        } header: {
-            Text("Session Price")
-        } footer: {
-            if activeRate != nil {
-                Text("Leave the price blank if you don’t sell this combination. Enter 0 for a free session.")
+        } else {
+            Section("Session Prices") {
+                Text("Set Maximum people in Pricing Settings.").foregroundStyle(.secondary)
             }
         }
     }
 
-    private var enteredRates: some View {
-        Section("Entered Rates") {
-            ForEach(plan.rates.keys.sorted(), id: \.self) { rate in
-                let available = durations.contains(rate.minutes) && capacity.map { rate.people <= $0 } == true
-                let value = plan.rates[rate] ?? ""
-                Button {
-                    duration = rate.minutes
-                    peopleText = String(rate.people)
-                    editingRate = true
-                } label: {
-                    LabeledContent(rateLabel(rate), value: "\(value) \(currency.code)")
+    @ViewBuilder
+    private func durationHeader(_ minutes: Int, expanded: Bool) -> some View {
+        let title = minutes == 1 ? "1 minute" : "\(minutes.formatted()) minutes"
+        let label = HStack {
+            Text(title)
+            Spacer()
+            Text(currency.code)
+            if durations.count > 1 {
+                Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+                    .foregroundStyle(.tint)
+            }
+        }
+        .frame(minHeight: durations.count > 1 ? 44 : nil)
+        .contentShape(Rectangle())
+
+        if durations.count > 1 {
+            Button {
+                expandedDurations[minutes] = !expanded
+            } label: {
+                label
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(title), \(currency.code)")
+            .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            .accessibilityIdentifier("pricing-duration-\(minutes)")
+        } else {
+            label
+        }
+    }
+
+    private func priceRow(_ rate: PhonePricingDraft.Rate) -> some View {
+        let people = rate.people == 1 ? "1 person" : "\(rate.people.formatted()) people"
+        let stacked = dynamicTypeSize.isAccessibilitySize
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+        return layout {
+            Text(people)
+                .fixedSize(horizontal: !stacked, vertical: true)
+                .accessibilityHidden(true)
+            TextField("Enter price", text: priceBinding(rate))
+                .keyboardType(.decimalPad)
+                .multilineTextAlignment(stacked ? .leading : .trailing)
+                .accessibilityLabel("Total price for \(rate.minutes) min, \(people) in \(currency.code)")
+                .accessibilityIdentifier("pricing-rate-\(rate.minutes)-\(rate.people)")
+                .accessibilityActions {
+                    if plan.rates[rate] != nil {
+                        Button("Clear price") { plan.rates.removeValue(forKey: rate) }
+                    }
                 }
-                .disabled(!available)
-                .swipeActions {
-                    Button("Clear", role: .destructive) { plan.rates.removeValue(forKey: rate) }
-                }
-                .accessibilityAction(named: Text("Clear price for \(rateLabel(rate))")) {
-                    plan.rates.removeValue(forKey: rate)
-                }
+        }
+        .swipeActions {
+            if plan.rates[rate] != nil {
+                Button("Clear", role: .destructive) { plan.rates.removeValue(forKey: rate) }
             }
         }
     }
@@ -109,11 +137,6 @@ struct PhonePricingPlanEditor: View {
         } set: { text in
             plan.rates[rate] = text.isEmpty ? nil : text
         }
-    }
-
-    private func rateLabel(_ rate: PhonePricingDraft.Rate) -> String {
-        let people = rate.people == 1 ? "1 person" : "\(rate.people.formatted()) people"
-        return "\(rate.minutes) min · \(people)"
     }
 }
 

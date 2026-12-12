@@ -4,6 +4,14 @@ Updated 2026-12-11.
 
 ## Current focus
 
+- The owner approved the iPhone plan editor. **Session Prices** shows
+  one editable total for each group size under each duration. Plans with
+  more than 12 price fields open the first duration only. Tap a duration
+  to show or hide its prices when there are several. The simulator saved
+  and reopened two durations with paid, free, and blank prices. It also
+  replaced a solo price at the largest text size. The updated SlotIt Test
+  is installed on iPhone 13. The owner’s walkthrough is pending.
+  The [Help backlog](help.md#open-help-work) covers the new layout.
 - The owner approved selecting the full value on focus in iPhone number and
   decimal keypad fields. This covers visit and default session lengths,
   recurring attendee counts, prepaid session quantities, and pricing.
@@ -134,8 +142,7 @@ Updated 2026-12-11.
   clearing drop-in attendance and review for competing outcomes.
 - Both Help editions explain the appointment colours and
   **Differentiate Without Color**. The moved visit caption and twelve
-  illustrations show the current cards with fake appointments. Both editions
-  were regenerated, and the [Help backlog](help.md#open-help-work) is clear.
+  illustrations show the current cards with fake appointments.
 
 ## Approved work
 

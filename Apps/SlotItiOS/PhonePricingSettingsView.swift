@@ -103,6 +103,13 @@ struct PhonePricingSettingsView: View {
             PhoneNavigationControls(canGoBack: !navigation.path.isEmpty, canGoForward: !navigation.forwardPath.isEmpty,
                                     back: { navigation.back() }, forward: { navigation.forward() },
                                     accessibilityPrefix: "sheet")
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background {
+                    // Keep a price from showing after its group size scrolls behind Back.
+                    if case .plan = navigation.path.last {
+                        Color(uiColor: .systemGroupedBackground).ignoresSafeArea(edges: .bottom)
+                    }
+                }
         }
         .interactiveDismissDisabled(hasChanges || saving)
         .task(id: request) { await load(request) }
