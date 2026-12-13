@@ -4,6 +4,13 @@ Updated 2026-12-12.
 
 ## Current focus
 
+- The owner approved restoring **Open Client** on unbooked solo repeats
+  in Mac Day. With zero sessions left and a named drop-in, the Mac
+  verification build opened the scheduled client’s card from the right-click
+  menu and reached **Buy Sessions**. A group repeat opened its owner’s card.
+  **Back** returned to each visit. The accessibility action also opened
+  the right client for a booked visit. The signed Mac SlotIt Test was
+  launched for the owner’s walkthrough.
 - The owner approved using the client’s default session length in iPhone
   **New Visit** and **New Standing Appointment**. Choosing a client sets
   **Duration** to the saved length or 60 minutes if unset. The simulator

@@ -114,9 +114,11 @@ data, backend paths, and native conflict reviews for those records.
   system browser, and shows the address for saved HTTP links. Opening or
   relinking Mac files on iPhone needs a scope decision. Linked file
   contents have their own backup.
-- In iPhone Day, **Open Client** opens the profile for a solo visit or the
-  owner’s profile for a group visit with an owner. Back returns to the visit.
-  **View** beside an attendee opens that person’s profile.
+- In Mac and iPhone Day, **Open Client** opens the solo client’s profile
+  or the group owner’s profile when the group has an owner. This applies
+  to booked visits and unbooked repeats, even with drop-ins or no sessions
+  left. Back returns to the visit.
+- In iPhone Day, **View** beside an attendee opens that person’s profile.
   A jump from History scrolls to the visit without highlighting the card.
   **Web Links** in a solo visit’s actions uses the client’s saved links.
   **Menu → Clients** always opens the client list. Back and Forward still

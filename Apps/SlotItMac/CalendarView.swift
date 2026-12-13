@@ -1689,7 +1689,7 @@ private struct DayTimeline: View {
 
     private func timelineCard(_ card: Card, compact: Bool, height: CGFloat, bounds: DateInterval,
                               gap: AttendanceGap?, now: Date, birthday: String?) -> some View {
-        let appointment = card.appointment ?? Appointment(id: card.id, client: card.client, time: card.time, group: card.roster)
+        let appointment = card.appointment ?? Appointment(id: card.id, client: card.client, time: card.time, group: card.group)
         return bookingSurface(for: card) {
             HStack(spacing: 0) {
                 bookedCardContent(card, appointment: appointment, compact: compact, height: height, bounds: bounds, gap: gap,
