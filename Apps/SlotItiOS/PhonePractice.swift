@@ -48,6 +48,11 @@ final class PhonePractice {
 
     var now: Date { clock() }
 
+    func newVisitDuration(for clientID: UUID) -> Int {
+        let profile = try? store.clientProfile(id: clientID)
+        return profile?.details.soloSessionLength ?? 60
+    }
+
     var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = store.timeZone
@@ -354,7 +359,8 @@ private struct PhoneVerificationPractice {
 
         let existingNames = Set(try store.clients().map(\.name))
         for name in ["Avery Example", "Robin Example", "Sam Example"] where !existingNames.contains(name) {
-            try store.addClient(name: name)
+            let length = name == "Sam Example" && !includesPricing ? 90 : nil
+            try store.addClientProfile(name: name, details: ClientDetails(soloSessionLength: length))
         }
         for weekday in 1...7 {
             try store.setPracticeHours(weekday: weekday, windows: [540..<1080])

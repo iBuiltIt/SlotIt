@@ -86,6 +86,11 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- In iPhone [Find a visit or change the schedule](../manual/ios/day-calendar.md)
+  and [Add a client and book a visit](../manual/ios/add-client-book-visit.md), explain
+  that choosing a client fills in **Duration** for new visits and standing
+  appointments. It starts at 60 minutes if the client has no default.
+  You can change it before saving.
 - iPhone Day Calendar and Purchases: explain that tapping a filled number
   field selects the whole value for replacement.
 - In iPhone **Set up SlotIt**, explain how to enter the total session price

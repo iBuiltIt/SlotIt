@@ -1087,6 +1087,45 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testNewVisitAndStandingAppointmentUseClientSessionLength() throws {
+        let app = launchSamplePractice(minute: 480)
+        let opening = element("day.open.540", in: app)
+        XCTAssertTrue(opening.waitForExistence(timeout: 10))
+        opening.tap()
+        let duration = app.textFields["booking.duration"]
+        XCTAssertTrue(duration.waitForExistence(timeout: 5))
+        XCTAssertEqual(duration.value as? String, "60")
+        chooseClient("Sam Example", in: app)
+        XCTAssertEqual(duration.value as? String, "90")
+        chooseClient("Avery Example", in: app)
+        XCTAssertEqual(duration.value as? String, "60")
+        chooseClient("Sam Example", in: app)
+        app.buttons["booking.save"].tap()
+        XCTAssertTrue(element("day.open.630", in: app).waitForExistence(timeout: 5))
+        let visit = visits(in: app).firstMatch
+        XCTAssertTrue(visit.label.contains("10:30"), visit.label)
+
+        openDayScheduleActions(in: app)
+        labelled("New Standing Appointment…", in: app).tap()
+        element("standing.client", in: app).tap()
+        // The Day card behind the picker also names Sam.
+        let options = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Sam Example"))
+        let sam = try XCTUnwrap(options.allElementsBoundByIndex.last(where: \.isHittable))
+        sam.tap()
+        let standingDuration = app.textFields["standing.duration"]
+        XCTAssertTrue(standingDuration.waitForExistence(timeout: 5))
+        XCTAssertEqual(standingDuration.value as? String, "90")
+        standingDuration.tap()
+        let keypad = app.keyboards.firstMatch
+        XCTAssertTrue(keypad.waitForExistence(timeout: 5))
+        keypad.keys["4"].tap()
+        keypad.keys["5"].tap()
+        element("standing.save", in: app).tap()
+        XCTAssertTrue(element("day.open.675", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(visits(in: app).count, 2)
+    }
+
+    @MainActor
     func testDayBookingSurvivesRelaunch() {
         let app = launchSamplePractice()
         let opening = element("day.open.540", in: app)

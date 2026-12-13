@@ -1,9 +1,16 @@
 # Project status
 
-Updated 2026-12-11.
+Updated 2026-12-12.
 
 ## Current focus
 
+- The owner approved using the client’s default session length in iPhone
+  **New Visit** and **New Standing Appointment**. Choosing a client sets
+  **Duration** to the saved length or 60 minutes if unset. The simulator
+  checked switching clients, saving a 90-minute visit, and replacing the
+  same 90-minute default with 45 minutes for a standing appointment.
+  The updated SlotIt Test is installed on iPhone 13. The owner’s
+  walkthrough is pending.
 - The owner approved the iPhone plan editor. **Session Prices** shows
   one editable total for each group size under each duration. Plans with
   more than 12 price fields open the first duration only. Tap a duration

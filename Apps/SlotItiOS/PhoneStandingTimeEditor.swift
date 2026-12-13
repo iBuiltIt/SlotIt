@@ -174,7 +174,12 @@ struct PhoneStandingTimeEditor: View {
         .onChange(of: duration) { error = nil }
         .onChange(of: recurrence) { error = nil }
         .onChange(of: movesBookedVisits) { error = nil }
-        .onChange(of: clientID) { error = nil }
+        .onChange(of: clientID, initial: true) {
+            if isCreating, let clientID {
+                duration = String(practice.newVisitDuration(for: clientID))
+            }
+            error = nil
+        }
         .onChange(of: writesEnabled()) {
             if !writesEnabled() { durationFocused = false }
         }

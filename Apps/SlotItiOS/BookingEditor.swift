@@ -137,8 +137,15 @@ struct BookingEditor: View {
             saveError = nil
         }
         .onChange(of: subject) {
-            if case .group(let id) = subject, let group = activeGroups.first(where: { $0.id == id }) {
-                duration = String(group.defaults.duration)
+            switch subject {
+            case .client(let id):
+                duration = String(practice.newVisitDuration(for: id))
+            case .group(let id):
+                if let group = activeGroups.first(where: { $0.id == id }) {
+                    duration = String(group.defaults.duration)
+                }
+            case nil:
+                break
             }
             saveError = nil
         }

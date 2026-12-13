@@ -54,6 +54,10 @@ data, backend paths, and native conflict reviews for those records.
   **Edit Visit…** provides the touch and VoiceOver route for editing times.
 - An opening in iPhone Day shows its time range and **+**. Tapping anywhere
   on that row opens a new visit with the slot’s start time filled in.
+- In iPhone **New Visit** and **New Standing Appointment**, choosing a
+  client or switching to another client sets **Duration** to that client’s
+  default session length, or 60 minutes if unset. The owner can change the
+  duration before saving. Editing an existing visit keeps its booked length.
 - Before a visit starts, turning on repeats keeps the booked date, lock,
   note, and attendee changes. Turning repeats to **Never** for **This and
   Future Repeats** keeps the selected visit and earlier occurrences. Review
