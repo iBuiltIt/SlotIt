@@ -121,6 +121,7 @@ struct PhoneCalendarProjection: Sendable {
             ClientBirthday.Candidate(client: $0.client, birthday: $0.details.birthday)
         }
         let dropIns = (try? store.dayAttendeePlans())?.dropIns ?? [:]
+        let attendance = (try? store.groupAttendanceReviews()) ?? [:]
         let bookingStates = try store.bookingStates()
         let states = Dictionary(uniqueKeysWithValues: bookingStates.map { ($0.id, $0) })
         let repeatingIDs = try store.repeatingBookingIDs(for: bookingStates)
@@ -141,9 +142,13 @@ struct PhoneCalendarProjection: Sendable {
             return []
         }
 
-        func sessionIDs(for roster: GroupRoster?, solo: Client?, visitID: UUID?) -> Set<UUID> {
-            let primary = participantIDs(for: roster, solo: solo)
-            guard let visitID, let planned = dropIns[visitID] else { return primary }
+        func filterClients(_ primary: Set<UUID>, for id: UUID) -> Set<UUID> {
+            ClientViewFilter.visitClients(primary, dropIns: dropIns[id] ?? [],
+                                          attended: attendance[id]?.decision?.attendeeIDs ?? [])
+        }
+
+        func sessionIDs(_ primary: Set<UUID>, visitID: UUID) -> Set<UUID> {
+            guard let planned = dropIns[visitID] else { return primary }
             return Set(ClientBirthday.sessionIDs(primary, dropIns: planned))
         }
 
@@ -179,10 +184,11 @@ struct PhoneCalendarProjection: Sendable {
             let removal: Visit.Removal? = if let state, state.canEdit, state.overlappingBookingIDs.isEmpty, unrecorded.contains(booking.id) {
                 .booking(booking, revisions: state.headIDs.union(state.confirmationIDs))
             } else { nil }
+            let people = participantIDs(for: booking.group, solo: booking.client)
             add(Visit(id: booking.id.uuidString, visitID: booking.id, name: booking.displayName,
                       clientNames: names(for: booking.group, solo: booking.client),
-                      participantIDs: participantIDs(for: booking.group, solo: booking.client),
-                      sessionIDs: sessionIDs(for: booking.group, solo: booking.client, visitID: booking.id),
+                      participantIDs: filterClients(people, for: booking.id),
+                      sessionIDs: sessionIDs(people, visitID: booking.id),
                       time: booking.time, status: status, isRepeating: repeating, isLocked: locked, removal: removal))
         }
 
@@ -193,7 +199,7 @@ struct PhoneCalendarProjection: Sendable {
                 let people = participantIDs(for: state.group, solo: client)
                 add(Visit(id: "\(state.id)-\(held.start.timeIntervalSince1970)-\(held.duration)", visitID: nil,
                           name: name, clientNames: names(for: state.group, solo: client),
-                          participantIDs: people, sessionIDs: people,
+                          participantIDs: filterClients(people, for: state.id), sessionIDs: people,
                           time: held, status: .hold, isRepeating: false, isLocked: false))
             }
         }
@@ -204,10 +210,11 @@ struct PhoneCalendarProjection: Sendable {
                                           (try store.standingVisitsNeedingNewTime(on: day), .needsNewTime)] {
                 for visit in projections {
                     guard let time = visit.time else { continue }
+                    let people = participantIDs(for: visit.slot.group?.roster, solo: visit.slot.client)
                     add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
                               clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client),
-                              participantIDs: participantIDs(for: visit.slot.group?.roster, solo: visit.slot.client),
-                              sessionIDs: sessionIDs(for: visit.slot.group?.roster, solo: visit.slot.client, visitID: visit.id),
+                              participantIDs: filterClients(people, for: visit.id),
+                              sessionIDs: sessionIDs(people, visitID: visit.id),
                               time: time, status: blocks.contains { $0.overlaps(time) } ? .paused : status,
                               isRepeating: true, isLocked: false, removal: includesRemoval ? .proposal(visit) : nil))
                 }

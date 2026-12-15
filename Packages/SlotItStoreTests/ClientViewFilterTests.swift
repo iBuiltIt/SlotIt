@@ -88,3 +88,39 @@ import Testing
     #expect(everyone.visits.map(\.id) == report.visits.map(\.id))
     #expect(everyone.totals == report.totals)
 }
+
+@Test func clientViewFilterCombinesPlannedAndRecordedNamesWithoutGuests() {
+    let host = UUID(), covered = UUID(), selfPaying = UUID(), extra = UUID()
+    let guest = PlannedDropIn(person: .guest)
+    let clients = ClientViewFilter.visitClients([host], dropIns: [
+        PlannedDropIn(person: .client(covered)),
+        PlannedDropIn(person: .client(selfPaying), usesOwnSessions: true),
+        guest,
+    ], attended: [host, selfPaying, extra])
+    #expect(clients == [host, covered, selfPaying, extra])
+    #expect(!ClientViewFilter.includes(clients, selected: [guest.id]))
+}
+
+@Test func overviewFilterIncludesPlannedAndRecordedDropInsOnce() throws {
+    let fixture = OverviewPractice()
+    let date = "2026-12-01"
+    let store = try fixture.open(date, minute: 750)
+    let host = try store.addClient(name: "Avery Example")
+    let visitor = try store.addClient(name: "Sam Example")
+    let past = try store.book(clientID: host.id, at: fixture.time(date, minute: 540))
+    let future = try store.book(clientID: host.id, at: fixture.time(date, minute: 840))
+    _ = try store.book(clientID: host.id, at: fixture.time(date, minute: 960))
+    let session = try store.groupAttendanceSession(for: past)
+    let preview = try store.previewGroupAttendance([host.id, visitor.id], in: session)
+    _ = try store.saveGroupAttendance(preview, in: session)
+    let review = try store.reviewPlannedAttendees(for: .booking(future))
+    let named = PlannedDropIn(person: .client(visitor.id), usesOwnSessions: true)
+    try store.savePlannedAttendees([], oneTimeDropIns: [named], review: review, id: UUID())
+
+    let report = try store.practiceOverview(in: fixture.period(.day, date))
+    let selected = report.limited(to: [visitor.id], asOf: fixture.cutoff)
+    #expect(selected.visits.map(\.id) == [past.id, future.id])
+    let both = report.limited(to: [host.id, visitor.id], asOf: fixture.cutoff)
+    #expect(both.visits.count == 3)
+    #expect(both.totals == report.totals)
+}

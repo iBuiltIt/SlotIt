@@ -422,16 +422,23 @@ struct DayView: View {
     }
 
     private func displayedEntries(_ day: PhoneDay) -> [PhoneDay.Entry] {
-        day.entries.filter { entry in
+        guard !visibleClientIDs.isEmpty else { return day.entries }
+        func matches(_ id: UUID, _ primary: [UUID]) -> Bool {
+            let roster = PhoneAttendeeRosterState.day(day.attendeePlans, lastSeen: lastAttendeePlans, for: id)
+            let clients = ClientViewFilter.visitClients(primary, dropIns: roster.dropIns,
+                                                        attended: day.attendance?.shared[id]?.decision?.attendeeIDs ?? [])
+            return !visibleClientIDs.isDisjoint(with: clients)
+        }
+        return day.entries.filter { entry in
             switch entry.kind {
             case .available, .blackout:
                 true
             case .booked(let appointment, _):
-                ClientViewFilter.includes(appointment.participantIDs, selected: visibleClientIDs)
+                matches(appointment.id, appointment.participantIDs)
             case .standing(let visit, _):
-                ClientViewFilter.includes(visit.slot.participantIDs, selected: visibleClientIDs)
+                matches(visit.id, visit.slot.participantIDs)
             case .hold(let state, _):
-                ClientViewFilter.includes(state.participantIDs, selected: visibleClientIDs)
+                matches(state.id, state.participantIDs)
             }
         }
     }

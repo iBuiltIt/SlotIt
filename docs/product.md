@@ -22,6 +22,11 @@ data, backend paths, and native conflict reviews for those records.
 
 ## Calendar and bookings
 
+- **Filter by client** in Day, Week, Month, and Overview matches scheduled
+  clients, named drop-ins on the plan for that date, and clients added when
+  recording attendance. Who pays makes no difference. Selecting several
+  people on the same visit counts it once. An unnamed guest has no client
+  to select. Blackouts stay visible.
 - Distinguish availability and preferences, standing rules, exceptions, dated
   commitments, confirmations, attendance, and charges. Viewing any period or
   opening an editor is read-only. Derived repeat dates follow effective rules.

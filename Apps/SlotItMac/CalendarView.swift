@@ -481,7 +481,9 @@ struct CalendarView: View {
             if holdsFailed {
                 RefreshNotice("Couldn’t check the latest booking conflicts.", action: "Retry Conflicts") { holdRetry += 1 }
             }
-            let visibleHolds = holds.filter { clientFilter.includes($0.participantIDs) }
+            let visibleHolds = holds.filter {
+                practice.matchesClientFilter(clientFilter.applied, visitID: $0.id, primary: $0.participantIDs)
+            }
             if !visibleHolds.isEmpty { bookingHoldList(visibleHolds) }
             if dayAppointments.isEmpty && practice.clients.isEmpty && blackouts.isEmpty {
                 ContentUnavailableView {
@@ -492,8 +494,12 @@ struct CalendarView: View {
                 .contextMenu { backgroundActions }
             } else if let interval,
                       let previews = dayPreviews, previews.query.day == interval.start {
-                let visibleAppointments = dayAppointments.filter { clientFilter.includes($0.participantIDs) }
-                let visibleProposals = previews.visits.filter { clientFilter.includes($0.visit.slot.participantIDs) }
+                let visibleAppointments = dayAppointments.filter {
+                    practice.matchesClientFilter(clientFilter.applied, visitID: $0.id, primary: $0.participantIDs)
+                }
+                let visibleProposals = previews.visits.filter {
+                    practice.matchesClientFilter(clientFilter.applied, visitID: $0.visit.id, primary: $0.visit.slot.participantIDs)
+                }
                 timeline(interval, appointments: visibleAppointments, proposals: visibleProposals, blackouts: blackouts,
                          conflictIDs: Set(visibleHolds.map(\.id)),
                          birthdayHolds: visibleHolds.map {

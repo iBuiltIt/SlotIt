@@ -692,6 +692,40 @@ final class PhoneBookingTests: XCTestCase {
     }
 
     @MainActor
+    func testFilterIncludesPlannedDropInAcrossCalendarViews() {
+        let app = launchSamplePractice(priced: true, minute: 510)
+        let id = bookMorningVisit(at: 540, in: app)
+        let other = bookMorningVisit(at: 600, in: app)
+        let visit = element("day.visit.\(id)", in: app)
+        visit.tap()
+        app.buttons["day.attendees"].tap()
+        app.buttons["Sam Example"].tap()
+        app.buttons["save-planned-attendees"].tap()
+        XCTAssertTrue(app.buttons["save-planned-attendees"].waitForNonExistence(timeout: 8))
+
+        func toggleFilter() {
+            let filter = element("client-filter", in: app)
+            if !filter.exists || !filter.isHittable { app.buttons["More"].tap() }
+            let action = filter.exists ? filter : labelled("Filter by client", in: app)
+            XCTAssertTrue(action.waitForExistence(timeout: 5))
+            action.tap()
+        }
+        toggleFilter()
+        let sam = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label == %@",
+                                                   "client-filter.client.", "Sam Example")).firstMatch
+        XCTAssertTrue(sam.waitForExistence(timeout: 5))
+        sam.tap()
+        toggleFilter()
+        XCTAssertTrue(element("day.visit.\(other)", in: app).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(visit.exists)
+        for period in ["Week", "Month"] {
+            labelled(period, in: app).tap()
+            XCTAssertTrue(element("calendar.visit.\(id)", in: app).waitForExistence(timeout: 8))
+            XCTAssertFalse(element("calendar.visit.\(other)", in: app).exists)
+        }
+    }
+
+    @MainActor
     func testAttendeesAddsAGuestAndAClientInline() {
         let app = launchSamplePractice(priced: true, minute: 510)
         let opening = element("day.open.540", in: app)

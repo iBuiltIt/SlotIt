@@ -46,6 +46,17 @@ public struct ClientViewFilter: Equatable, Sendable {
         clientIDs.isEmpty || participantIDs.contains { clientIDs.contains($0) }
     }
 
+    /// Keep planned clients even when the saved attendance differs from the plan.
+    public static func visitClients(_ primary: some Sequence<UUID>, dropIns: [PlannedDropIn],
+                                    attended: Set<UUID>) -> Set<UUID> {
+        var clients = Set(primary)
+        for dropIn in dropIns {
+            if case .client(let id) = dropIn.person { clients.insert(id) }
+        }
+        clients.formUnion(attended)
+        return clients
+    }
+
     /// Active clients narrowed by name or nickname, in the same order as Clients.
     public func listed(_ clients: [Client]) -> [Client] {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)

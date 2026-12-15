@@ -86,6 +86,9 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
+- In both editions of Day Calendar and Overview, explain that **Filter by
+  client** includes named drop-ins on the plan or saved attendance, whoever
+  pays. Selecting the host and a drop-in counts the visit once.
 - In iPhone [Find a visit or change the schedule](../manual/ios/day-calendar.md)
   and [Add a client and book a visit](../manual/ios/add-client-book-visit.md), explain
   that choosing a client fills in **Duration** for new visits and standing

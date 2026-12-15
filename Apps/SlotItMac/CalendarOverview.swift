@@ -157,6 +157,13 @@ extension CalendarPractice {
         return ClientBirthday.matching(on: day, candidates: candidates, included: clientIDs)
     }
 
+    func matchesClientFilter(_ selected: Set<UUID>, visitID: UUID, primary: [UUID]) -> Bool {
+        guard !selected.isEmpty else { return true }
+        let clients = ClientViewFilter.visitClients(primary, dropIns: dayAttendeePlans?.dropIns[visitID] ?? [],
+                                                    attended: visitAttendance[visitID]?.decision?.attendeeIDs ?? [])
+        return !selected.isDisjoint(with: clients)
+    }
+
     func birthdaySessionIDs(primary: [UUID], visitID: UUID) -> [UUID] {
         ClientBirthday.sessionIDs(primary, dropIns: dayAttendeePlans?.dropIns[visitID] ?? [])
     }
@@ -214,10 +221,6 @@ private struct CalendarOverviewFilter {
     let clientIDs: Set<UUID>
 
     var isActive: Bool { !clientIDs.isEmpty }
-
-    func matches(_ appointment: CalendarOverviewAppointment) -> Bool {
-        ClientViewFilter.includes(appointment.participantIDs, selected: clientIDs)
-    }
 }
 
 private struct CalendarOverviewDay: Identifiable {
@@ -247,7 +250,9 @@ private struct CalendarOverviewDay: Identifiable {
             let paused = visit.time.map { time in practice.trainerBlocks.contains { $0.overlaps(time) } } ?? false
             return CalendarOverviewAppointment(visit, isPaused: paused)
         }
-        appointments = (booked + projected).filter(filter.matches).sorted {
+        appointments = (booked + projected).filter {
+            practice.matchesClientFilter(filter.clientIDs, visitID: $0.id, primary: $0.participantIDs)
+        }.sorted {
             let left = $0.time?.start ?? .distantFuture
             let right = $1.time?.start ?? .distantFuture
             return left != right ? left < right : $0.id.uuidString < $1.id.uuidString

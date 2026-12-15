@@ -1,9 +1,19 @@
 # Project status
 
-Updated 2026-12-12.
+Updated 2026-12-14.
 
 ## Current focus
 
+- The owner approved including named drop-ins in **Filter by client** on
+  Mac and iPhone. Day, Week, Month, and Overview include planned drop-ins
+  and people added at attendance, whoever pays. The selection follows you
+  between Calendar and Overview for the session. Year keeps its date grid.
+  The Mac verification build showed just the planned visit in all four
+  views, then both visits in Day, Week, and Month after the same client
+  was marked present on a second visit. Five shared checks passed, including
+  counting a visit once when both the host and drop-in are selected.
+  The iPhone simulator kept the planned visit and hid another visit for
+  the same host in Day, Week, and Month. The owner’s walkthrough is pending.
 - The owner approved restoring **Open Client** on unbooked solo repeats
   in Mac Day. With zero sessions left and a named drop-in, the Mac
   verification build opened the scheduled client’s card from the right-click
@@ -117,18 +127,6 @@ Updated 2026-12-12.
   Mac still has the **Yes** hover and opens Day on double-click. iPhone
   opens Day on tap. The manual pass captured Mac All Sessions with charged
   and unpaid rows and iPhone Needs Attention after returning from Day.
-- Calendar and Overview share one client filter on Mac and iPhone. The
-  filter button lists active clients. Selected names turn blue, and search
-  narrows that list by name or nickname. Closing the list limits Day, Week,
-  Month, and Overview to those clients. The choice lasts while moving among
-  Day, Week, Month, Year, and Overview in the same session. Clear removes
-  it at once. A group visit stays when any selected client is in the group
-  and counts once. Blackouts stay visible. Year has no visit names, so the
-  grid is unchanged. On iPhone the clear button sits to the left of the
-  filter so the filter stays put. On Mac the clear button stays to the
-  right. Three shared tests passed. The manual pass captured a filtered
-  Mac Week and iPhone Overview using fake data. The broader screen
-  walkthrough is still open.
 - Mac Week has **Remove This Visit…** in the visit’s right-click menu.
   iPhone Week and Month have a minus button on eligible future visits.
   The Mac verification build showed the menu item and confirmed and
