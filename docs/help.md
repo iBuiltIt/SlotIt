@@ -147,8 +147,11 @@ entry after the revised material is in the generated edition.
   Current Data**, keeping or discarding unsent work, and **Restore on All
   Devices**. Explain **Review Interrupted Restore…**, **Continue Restore**
   and when **Cancel Restore and Keep Data** is available. Add a shared
-  preview picture with **Discard unsent edits and drafts** off. Keep the empty local
-  restore pictures with the local steps.
+  preview picture with **Discard unsent edits and drafts** off. In both
+  editions, remove the local-only restore steps. Replace
+  `ios-backup-restore.png` and `ios-files-restore-preview.png` with the
+  connected backup controls and shared preview. Check `ios-restored-practice.png`
+  against Day after a shared restore.
 - In iPhone [Attendance](../manual/ios/attendance.md), explain how a resumed
   note follows a moved booking and how **Book & Save Note** commits one
   repeat. Cover **Copy Draft**, **Discard Draft**, and returning with
@@ -192,6 +195,13 @@ entry after the revised material is in the generated edition.
   You can change it before saving.
 - iPhone Day Calendar and Purchases: explain that tapping a filled number
   field selects the whole value for replacement.
+- In both editions of **Your first week with SlotIt** and **Set up SlotIt**,
+  explain that setup and recovery need iCloud, even on one device. Use one
+  Apple Account per device and the same account on both. Explain how to
+  return to the original account after sign-out. Replace the local setup
+  and later connection instructions. In iPhone **Set up SlotIt**, replace
+  `ios-practice-setup.png` with first setup after iCloud verification and
+  remove `ios-connect-practice.png` with the old connection choices.
 - In both editions of **Set up SlotIt**, explain how to reopen a verified
   practice offline and check for changes waiting under **Settings → iCloud**.
   SlotIt retries while active. Use **Sync Now** to try immediately. If

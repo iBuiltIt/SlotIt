@@ -28,9 +28,13 @@ need you. I wanted SlotIt to work whichever way people book.
 - Book a group and record who actually came, including anyone who dropped in.
 - If you sell prepaid sessions, see how many a client has left and which visits
   still need payment.
-- Keep a local copy on each device and make backups on your Mac. The private
-  beta can use iCloud to sync your schedule and records between your Mac and
-  iPhone.
+- Keep a local copy on each device and save a backup on your Mac or iPhone.
+
+SlotIt requires iCloud, even if you use just one device. Use one Apple
+Account for SlotIt on each device and the same account on both. You need
+an internet connection to set up or recover your practice. You can work
+offline as long as SlotIt can confirm your Apple Account. Your changes
+sync when you reconnect.
 
 ![SlotIt on Mac showing an example client’s visit history](manual/mac/images/client-history.png)
 

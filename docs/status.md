@@ -10,10 +10,15 @@ Updated 2026-12-17.
   improvements, shared payment descriptions and pricing validation, a limit
   of 100 people per session in pricing settings, removal of unused code
   and retirement of **Share Pricing Settings**.
-- The owner approved offline reopening and reconnection for previously
-  verified practices on Mac and iPhone. First use without iCloud and
-  selecting a second account on Mac remain separate decisions.
-  Both apps allow **Sync Now** after an offline launch and retry while
+- The owner requires [iCloud and one Apple Account per device](product.md#apple-account-and-icloud).
+  Use the same account on both devices. Setup and recovery require an
+  online connection. A verified practice should reopen offline. Sign-out
+  or an account change must preserve the practice and lock access until
+  the original account returns. Mac rejects a different account. The
+  [iPhone sign-in path](../Apps/SlotItDevelopment/DevelopmentSyncHost.swift)
+  still selects a workspace by account and can offer setup for another
+  account. Enforcing the new restriction there remains open.
+- Both apps allow **Sync Now** after an offline launch and retry while
   active. If iCloud Drive supplies no identity token, open online once
   with the updated build to save the verified account. Offline reopening
   then requires CloudKit to return the same user ID.
@@ -192,7 +197,7 @@ Updated 2026-12-17.
   Note**. Day showed one visit per occurrence and both the current and
   previous note. A simulated account-change notification closed each
   editor and required verification. The unbooked repeat and saved note
-  stayed unchanged. A real account switch remains a release check. All
+  stayed unchanged. A real account mismatch remains a release check. All
   32 focused store and sync tests passed, including rejected saves under
   another account or generation and rollback after an interrupted write.
 - iPhone reopens unfinished visit notes after workspace verification.
@@ -446,7 +451,7 @@ Updated 2026-12-17.
   Its 20 GiB budget covers rebuildable output and excludes release archives,
   debug symbols, and backup exports.
 - Signed peers have verified booking and note delivery, repeat conversion
-  both ways, local-first iPhone setup, Mac-led restore, and Start Over
+  both ways, Mac-led restore, and Start Over
   cancellation and interrupted erase recovery. Earlier signed workflows
   include profile field review, competing bookings, a transfer spent
   on the peer, and a new edit after restore. **Sync Now** worked on Mac.
@@ -465,9 +470,9 @@ Updated 2026-12-17.
   that note appeared in **Review Sync Issues** on both devices after the
   iPhone reconnected from simulated offline. The choice saved on iPhone
   cleared the issue on both, and Mac showed the chosen text after **Sync Now**.
-- Account switching, mixed builds, passive and cellular timing,
-  a peer returning during restore, and
-  recovery after prior-zone retirement still need signed release evidence. See the
+- Protection after sign-out or account mismatch, mixed builds, passive
+  and cellular timing, a peer returning during restore, and recovery
+  after prior-zone retirement still need signed release evidence. See the
   [signed checks](sync.md#signed-release-checks) and
   [release checklist](building.md#release-readiness).
 - The iPhone simulator checked **Menu → Clients** from a card, History,

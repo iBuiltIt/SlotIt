@@ -84,7 +84,7 @@
   the roster. Roster edits merge only when the combined roster satisfies
   the observed capacity and ownership constraints. Booked rosters and
   recorded payers stay intact.
-- Include pricing saved before connecting in the initial upload. Check
+- Include any existing pricing in the initial upload. Check
   that a new device opens the same pricing revision and neither device
   has a duplicate upload pending. In a connected practice, queue each
   pricing revision in the same transaction as Save, Undo or Redo.
@@ -105,11 +105,16 @@
 
 ## Account isolation and offline work
 
-One workspace syncs per Apple Account. First connection checks iCloud
-before publishing local data. When a different workspace exists, preserve
-both copies and let the owner choose. An iPhone-created local workspace
-can publish for a fresh Mac to open. A previously verified local copy
-should stay editable during ordinary network loss or quota failure.
+SlotIt uses one Apple Account per device and one practice per account.
+Initial setup requires online iCloud verification. Recovery requires
+the same check on the original account. Either device can create the practice. Check for an
+existing practice or interrupted replacement first. If verification fails,
+keep setup pending. Never create an independent local practice as a fallback.
+If a local copy and the iCloud practice have different identities, preserve
+both. Never merge or replace them automatically.
+
+A previously verified local copy should stay editable during ordinary
+network loss or quota failure.
 Offline reopening requires the accepted local binding and proof of the
 same Apple Account. Match the saved iCloud Drive token when one was
 present. If Drive provided no token at either launch, a network failure
@@ -119,10 +124,13 @@ Keep edits local until account and generation verification succeeds.
 Retry while the app is active and allow **Sync Now** after an offline
 launch. See [status](status.md) for device evidence.
 
-Sign-out hides the previous account's data. Separate stores, pending work,
-checkpoints, and late callbacks by verified account and generation.
-Require the original account to reverify before opening or exporting its
-protected pending work. Failed or cancelled export preserves the work.
+On sign-out or account mismatch, stop sync and lock access. Preserve the
+original binding, local copy, pending work and drafts. Do not create or
+select a workspace for another account. Keep stores, pending work and
+checkpoints isolated by account and generation. Reject late callbacks for
+a different account or generation. Require the original account to reverify
+before reopening the practice or exporting protected work.
+Failed or cancelled export preserves the work.
 Discard requires explicit confirmation. If a send may already have
 reached iCloud, preserve the submission and dependencies until its fate
 can be verified.
@@ -155,9 +163,9 @@ history, pending operation IDs, and any open reviews. Include reference
 inventory while leaving file contents and bookmarks on their source
 device. Read back and verify exports before reporting success. Verify
 format, digests, dependencies, and projection before installing a backup.
-An empty local restore checks again that the destination is empty at
-commit, including pricing and hours. Cancellation, damage, and
-interruption must leave the existing data available.
+In development builds, an empty local restore checks again that the
+destination is empty at commit, including pricing and hours. Cancellation,
+damage, and interruption must leave the existing data available.
 
 Use explicit Replace for occupied connected workspaces. Connected
 restore currently requires a matching SlotIt data ID. Keep synced edits
@@ -289,9 +297,11 @@ is pending and absent on the other device before reconnection.
 | Delivery and freshness | A dated edit reaches the open peer both ways with the same ID. Verify fetch when the Mac was off and foreground catch-up without relaunch. Measure passive delivery with no activation, refresh, or relaunch in a ten-minute observation window. Test active cellular with Wi-Fi off. Agree the acceptable delay with the owner. |
 | Conflicts and charges | Race a move against cancellation, separate overlapping bookings, duplicate attendance, attended against no-show, and competing claims on the last session. Known holds block new bookings. Check schedule and ledger choices independently on both apps, including a charged cancellation returned to active and a transfer spent on the peer. |
 | Moved visits | Race attendance against a move for both a solo visit and a group booking. Open the review from Day on each device. Try keeping and clearing on separate visits. Verify the same booking IDs and new times on both devices and one charge or one credit return per payer, including after retry. |
-| Offline, account, and compatibility | Cold-launch offline and reopen a committed edit. Interrupt a send and verify a retry produces one operation and one dated row. Reinstall after acknowledgement. Exercise quota and unavailable iCloud, using fault fixtures where needed. Test real sign-out with an empty outbox, Export and Discard with pending work, a second Apple Account, and returning to the first account. Verify isolation and lost acknowledgements. Exercise supported older backups, retained profile history, mixed signed builds preserving unknown optional fields, and trial typed prepaid, zero-charge, and settlement envelopes with current corrections and credit reviews. |
+| Offline work | Cold-launch offline, book a visit, record attendance and reopen the pending edits offline. Reconnect with the app active. Check automatic delivery before using **Sync Now**. Interrupt a send and verify retries and lost acknowledgements leave one booking, one charge and one copy of each operation. Exercise quota and unavailable iCloud, using fault fixtures where needed. |
+| Apple Account protection | Verify first setup and recovery wait for iCloud. With separate owner approval, check sign-out and a different Apple Account with and without pending work. Neither may expose the practice, start another workspace or send queued edits. Return to the original account and verify the saved copy, pending work and protected export and discard actions. |
+| Compatibility | Reinstall after acknowledgement. Exercise supported older backups, retained profile history, mixed signed builds preserving unknown optional fields, and trial typed prepaid, zero-charge, and settlement envelopes with current corrections and credit reviews. |
 | Restore and lost initiator | Restore with an unsent move and attendance on a peer. Test a running peer and relaunch, a peer returning during Staging, and adoption without a deletion event. Interrupt the initiator before manifest acknowledgement and after retirement. Lose it before and after Cutover and recover on the original account. Verify the old binding on abort, old-zone fencing, preserved or discarded pending work, equal restored IDs and balances, and a later edit. |
-| Clean setup and protection | Verify iPhone backup/empty restore through Files, including cancel, failure, damaged data, and the destination changing after preview. Check iOS protection before first unlock, the deployed encrypted fields, and first sync from the fake Release 1 fixture with original IDs, bookings, outcomes, and balances. |
+| Clean setup and protection | Open an existing practice on a fresh device with the same account. Verify iPhone backup and shared restore through Files, including cancel, failure, damaged data, and the destination changing after preview. Check iOS protection before first unlock, the deployed encrypted fields, and a fresh download of the fake Release 1 fixture with original IDs, bookings, outcomes, and balances. |
 
 ### Outstanding signed workflows
 

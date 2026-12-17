@@ -2,11 +2,9 @@
 
 SlotIt is a free scheduler for one independent professional with standing
 visits and optional prepaid sessions. The code uses the [Unlicense](../LICENSE).
-It runs locally on Mac and iPhone, with optional sync through the owner's
-Apple Account. The Mac is the complete workspace. The iPhone uses native
-touch workflows and shares the
-Mac's results and safeguards for Calendar, clients, groups, attendance,
-purchases, pricing, Overview, and recovery. Use the current app and bundled
+The Mac is the complete workspace. The iPhone uses native touch workflows
+and shares the Mac's results and safeguards for Calendar, clients, groups,
+attendance, purchases, pricing, Overview, and recovery. Use the app and bundled
 [Mac](../manual/mac/index.md) and [iPhone](../manual/ios/index.md) Help for
 screen details. Check [status](status.md) before taking on product work.
 
@@ -19,6 +17,22 @@ new editors for store-only features such as client availability, absences,
 vacancy suggestions, classified cancellations, refunds, actual attendance
 time, and bulk attendance require separate scope decisions. Maintain existing
 data, backend paths, and native conflict reviews for those records.
+
+## Apple Account and iCloud
+
+- SlotIt requires iCloud, including when the owner uses only one device.
+  Each device uses one Apple Account for SlotIt. Use the same Apple Account
+  on Mac and iPhone to open the same practice.
+- Either device can set up or recover the practice online. Check iCloud
+  for an existing practice before creating one. Customer builds offer no
+  separate local setup or later connection to iCloud.
+- Each device keeps a local copy. Once verified, it can reopen and save
+  edits offline while SlotIt can confirm the same Apple Account. Sync
+  resumes when the connection returns.
+- On sign-out or a change of Apple Account, lock the practice and preserve
+  saved data, unsent edits and drafts. Require the original account before
+  resuming. Do not offer another practice on that device. See
+  [account isolation and offline work](sync.md#account-isolation-and-offline-work).
 
 ## Calendar and bookings
 

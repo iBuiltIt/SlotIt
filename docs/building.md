@@ -13,6 +13,9 @@ Start with a [local Mac build](#isolated-mac-walkthroughs) or the
 device and iCloud checks. Use [TestFlight](#testflight-updates) for private
 owner updates. Signed builds require access to the Apple Developer team
 and provisioning for the SlotIt bundle IDs and iCloud containers.
+Customer builds require iCloud for setup and recovery. Local builds and
+`--local-first` are development tools. Use the signed apps with the same
+Apple Account for [offline and recovery checks](sync.md#signed-release-checks).
 
 ## Build storage
 
@@ -126,8 +129,8 @@ xcrun devicectl device process launch --device "$(cat private/iphone-test-device
   -- dev.slotit.SlotIt.iOS.Test --test-workspace "$workspace_id"
 ```
 
-- To check iPhone-first setup from local data, add `--local-first` to the
-  scoped iPhone command. Create a local copy and a fake booking. In
+- To test publishing local data in development, add `--local-first` to
+  the scoped iPhone command. Create a local copy and a fake booking. In
   **Settings > Connect to iCloud**, check for data, upload your copy, and
   open it on the Mac. If the Mac already published a different copy, open
   that copy and use **Open This iPhone’s Data** to check that the original
@@ -241,11 +244,12 @@ approves the build. Ask testers to use fake records during the trial.
 
 ## Notarize a Mac distribution build
 
-For the local-only Mac release, archive **SlotIt** with the project’s Mac
-**Release** settings. Export the app from Xcode Organizer for direct
-distribution with **Developer ID Application** signing and the hardened
-runtime. Put the signed app inside `SlotIt.dmg`, then submit the image for
-notarization and staple the ticket.
+For direct distribution, archive **SlotIt** with **Release** and the
+[customer iCloud configuration](../Apps/SlotItCustomer/CustomerSync.xcconfig).
+Export from Xcode Organizer with **Developer ID Application** signing and
+the hardened runtime. Verify the exported app retains its production
+iCloud entitlements before packaging it in `SlotIt.dmg`. Submit the image
+for notarization and staple the ticket.
 
 ```sh
 xcrun notarytool submit SlotIt.dmg --keychain-profile "${APPLE_NOTARY_PROFILE:-machines-notary}" --wait
@@ -258,17 +262,18 @@ replacement with fake data.
 
 ## Release readiness
 
-- Release 1 is the local Mac app for real client records. The owner
-  declares Release 1 after the Developer ID-signed, notarized package
-  passes clean-install and replacement checks. Verify device protection
-  and that an exported backup can be stored and restored. Retain a
+- Release 1 requires iCloud even for a Mac used alone. The owner declares
+  Release 1 after the Developer ID-signed, notarized package passes
+  clean-install, iCloud setup, offline reopening and replacement checks.
+  Verify device protection and that an exported backup can be stored
+  and restored. Retain a
   populated Release 1 database and verified export with fake records for
-  future migration, backup, and first-sync checks. Add upgrade migrations
+  future migration, backup, and sync checks. Add upgrade migrations
   for shipped databases.
 - Before Release 1, finish the signed account isolation, delivery timing,
   mixed-build compatibility, and restore recovery checks, plus the
   iPhone readiness checks below.
-- Before enabling iCloud for real records, complete
+- Before using real records, complete
   [signed sync and recovery acceptance](sync.md#signed-release-checks)
   and agree on delivery freshness and supported hardware with the owner.
   Schema promotion, external testing, and public release each require
