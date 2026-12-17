@@ -5,11 +5,11 @@ Updated 2026-12-17.
 ## Current focus
 
 - The owner wants to run the whole practice from either device and approved
-  [review findings 1 through 13](20261216-review.md#attendance-and-money),
-  including both parts of [13](20261216-review.md#calendar-and-client-records).
-  The owner approved all six [implementation drift](20261216-review.md#implementation-drift)
-  items, including a maximum of 100 people per session in pricing settings,
-  the removal candidates and retiring **Share Pricing Settings**.
+  the changes to attendance, payments, notes, recovery, calendar visits,
+  group finances and client files. The owner also approved the performance
+  improvements, shared payment descriptions and pricing validation, a limit
+  of 100 people per session in pricing settings, removal of unused code
+  and retirement of **Share Pricing Settings**.
 - The owner approved offline reopening and reconnection for previously
   verified practices on Mac and iPhone. First use without iCloud and
   selecting a second account on Mac remain separate decisions.
