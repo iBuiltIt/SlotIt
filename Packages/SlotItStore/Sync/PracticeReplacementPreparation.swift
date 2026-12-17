@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-public struct PracticeReplacementPreparation {
+public struct PracticeReplacementPreparation: Sendable {
     public let binding: PracticeSyncBinding
     public let baseline: PracticeSyncBaseline
     public let summary: PracticeBackupSummary

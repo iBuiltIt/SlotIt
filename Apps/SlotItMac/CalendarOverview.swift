@@ -253,8 +253,8 @@ private struct CalendarOverviewDay: Identifiable {
         appointments = (booked + projected).filter {
             practice.matchesClientFilter(filter.clientIDs, visitID: $0.id, primary: $0.participantIDs)
         }.sorted {
-            let left = $0.time?.start ?? .distantFuture
-            let right = $1.time?.start ?? .distantFuture
+            let left = $0.time?.start ?? .distantPast
+            let right = $1.time?.start ?? .distantPast
             return left != right ? left < right : $0.id.uuidString < $1.id.uuidString
         }
         blackouts = practice.blackouts(on: date)
@@ -297,7 +297,7 @@ private enum CalendarWeekEntry: Identifiable {
 
     var start: Date {
         switch self {
-        case .appointment(let appointment): appointment.time?.start ?? .distantFuture
+        case .appointment(let appointment): appointment.time?.start ?? .distantPast
         case .blackout(let occurrence): occurrence.interval.lowerBound
         }
     }
@@ -333,6 +333,7 @@ private struct CalendarOverviewAppointmentRow: View {
     }
 
     let appointment: CalendarOverviewAppointment
+    let day: Date
     let calendar: Calendar
     let style: Style
     let selectDay: () -> Void
@@ -341,7 +342,7 @@ private struct CalendarOverviewAppointmentRow: View {
     var birthday: String? = nil
 
     var body: some View {
-        let time = appointment.time?.start.formatted(calendarOverviewClock(calendar))
+        let time = appointment.time.map { max(day, $0.start).formatted(calendarOverviewClock(calendar)) }
         let details = time.map { "\($0), \(appointment.name)" } ?? "\(appointment.name), Needs a new time"
         let label = [details, birthday, appointment.isRepeating ? "Repeating appointment" : nil,
                      appointment.isPaused ? "Paused by blackout" : nil].compactMap { $0 }.joined(separator: ", ")
@@ -611,7 +612,7 @@ struct WeekCalendarView: View {
                 switch entry {
                 case .appointment(let appointment):
                     let canRemove = appointment.time != nil && practice.visitAttendance[appointment.id] == nil
-                    CalendarOverviewAppointmentRow(appointment: appointment, calendar: week.calendar, style: .week,
+                    CalendarOverviewAppointmentRow(appointment: appointment, day: day.date, calendar: week.calendar, style: .week,
                                                    selectDay: { selection = day.date },
                                                    openVisit: { openVisit(appointment.id, day.date) },
                                                    removeVisit: canRemove ? { removeVisit(appointment.removal) } : nil,
@@ -738,14 +739,14 @@ struct MonthCalendarView: View {
         let capacity = Int(availableHeight / (style.height + rowSpacing))
         let overflows = count > capacity
         let candidates = overflows && isToday ? day.appointments.filter { appointment in
-            appointment.time.map { $0.end > now } ?? false
+            appointment.time.map { $0.end > now } ?? true
         } : day.appointments
         let birthdays = overviewBirthdays(on: day, practice: practice, included: clientIDs)
         return VStack(alignment: .leading, spacing: rowSpacing) {
             heading(for: day, isToday: isToday, isSelected: isSelected, appointmentCount: overflows ? count : 0,
                     birthdays: birthdays)
             ForEach(candidates.prefix(capacity)) { appointment in
-                CalendarOverviewAppointmentRow(appointment: appointment, calendar: month.calendar, style: style,
+                CalendarOverviewAppointmentRow(appointment: appointment, day: day.date, calendar: month.calendar, style: style,
                                                selectDay: { selection = day.date },
                                                openVisit: { openVisit(appointment.id, day.date) })
             }

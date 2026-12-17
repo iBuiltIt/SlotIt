@@ -550,25 +550,27 @@ extension PracticeStore {
     }
 
     public func dayAttendeePlans() throws -> DayAttendeePlans {
-        try db.read { db in
-            var result = try recurringDropIns(in: db)
-            let plans = try PlannedAttendeeRecords.plans(in: db)
-            for visitID in plans.conflicts { result.removeValue(forKey: visitID) }
-            for (visitID, plan) in plans.settled {
-                let oneTime = plan.dropIns
-                let removals = plan.removedRecurring
-                guard !oneTime.isEmpty || !removals.isEmpty else { continue }
-                let recurring = result[visitID, default: []].filter { !removals.contains($0.id) }
-                let planned = oneTime + recurring
-                result[visitID] = planned.isEmpty ? nil : planned
-            }
-            let dropIns = result.mapValues { dropIns in
-                var seen = Set<PlannedAttendeeID>()
-                return dropIns.filter { seen.insert($0.attendeeID).inserted }
-            }
-            return DayAttendeePlans(away: plans.settled.compactMapValues { $0.away.isEmpty ? nil : $0.away },
-                                    dropIns: dropIns, conflicts: plans.conflicts)
+        try db.read { try dayAttendeePlans(in: $0) }
+    }
+
+    func dayAttendeePlans(in db: Database) throws -> DayAttendeePlans {
+        var result = try recurringDropIns(in: db)
+        let plans = try PlannedAttendeeRecords.plans(in: db)
+        for visitID in plans.conflicts { result.removeValue(forKey: visitID) }
+        for (visitID, plan) in plans.settled {
+            let oneTime = plan.dropIns
+            let removals = plan.removedRecurring
+            guard !oneTime.isEmpty || !removals.isEmpty else { continue }
+            let recurring = result[visitID, default: []].filter { !removals.contains($0.id) }
+            let planned = oneTime + recurring
+            result[visitID] = planned.isEmpty ? nil : planned
         }
+        let dropIns = result.mapValues { dropIns in
+            var seen = Set<PlannedAttendeeID>()
+            return dropIns.filter { seen.insert($0.attendeeID).inserted }
+        }
+        return DayAttendeePlans(away: plans.settled.compactMapValues { $0.away.isEmpty ? nil : $0.away },
+                                dropIns: dropIns, conflicts: plans.conflicts)
     }
 
     public func standingBookingStarts(for bookingIDs: Set<UUID>) throws -> [UUID: StandingBookingStart] {

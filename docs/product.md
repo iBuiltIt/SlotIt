@@ -34,6 +34,12 @@ data, backend paths, and native conflict reviews for those records.
   Booking, moving, locking, recording an outcome, or saving a note on a
   projected visit can commit that occurrence. Skipping records a dated
   exception. Time passing only changes eligibility and attention.
+- In iPhone Day, the **…** menu on an unbooked solo or group repeat offers
+  **Book This Visit** to save just that date at its scheduled time and
+  **Lock Time** to book and confirm it in one step. Hide both actions for
+  a paused visit or one that needs a new time. Recheck the visit when
+  saving. Undo returns it to the standing schedule and Redo restores the
+  booking and its lock status. Other dates keep their own status.
 - A booked visit keeps its ID and original occurrence when moved, locked,
   cancelled, or restored. A standing or availability edit preserves dated
   commitments except for the dated changes the owner reviews and explicitly
@@ -76,6 +82,17 @@ data, backend paths, and native conflict reviews for those records.
   availability. A missing window means unrestricted for manual booking.
   Keep the calendar time zone fixed after setup until a zone migration has
   an approved rule for future and historical visits.
+- In Day, Week and Month, include a repeat on every date it overlaps,
+  including the morning of a new month. Show each day's portion under
+  the same visit ID. A visit ending at midnight stops on the first date.
+  History counts the visit once. Attendees shows the original start date
+  and time in the appointment's time zone.
+- When the clocks jump past a repeating start, keep the occurrence on
+  that date with **Needs a new time**. In Day, **Edit Appointment…** can
+  set a valid time and **Skip This Visit…** can omit the date. Neither
+  changes later repeats. The missing time occupies no interval, including
+  during a conflict with a move. Restoring the skip brings back the
+  unresolved occurrence.
 - Mac and iPhone do not name a time zone. A visit stays on the calendar at
   the clock time it was booked, including when the device zone changes or
   the user travels.
@@ -113,12 +130,15 @@ data, backend paths, and native conflict reviews for those records.
   **Choose Date…** or the date opens the macOS picker directly. Dismissing
   the picker without choosing leaves the field as it was. **Clear** empties
   the field in the profile draft.
-- Sync stable reference IDs, labels, and web links. Mac file access grants
-  stay on the granting device. Relink a missing file against the same ID.
-  The iPhone labels Mac-only references, opens HTTPS links through the
-  system browser, and shows the address for saved HTTP links. Opening or
-  relinking Mac files on iPhone needs a scope decision. Linked file
-  contents have their own backup.
+- Add a file to a client profile on either device. Sync the reference ID
+  and label. Each device keeps its own file location and permission.
+  **Locate File…** on iPhone and **Relink…** on Mac connect the same
+  reference to a file the owner chooses on that device. Cancelling or
+  failing to open a file preserves the existing link. Renaming the link
+  preserves both permissions. Removing the link leaves the document intact.
+  SlotIt neither syncs nor backs up the document. Keep a separate backup.
+- Sync web links. On iPhone, open HTTPS links through the system browser
+  and show the address for saved HTTP links.
 - In Mac and iPhone Day, **Open Client** opens the solo client’s profile
   or the group owner’s profile when the group has an owner. This applies
   to booked visits and unbooked repeats, even with drop-ins or no sessions
@@ -140,32 +160,50 @@ data, backend paths, and native conflict reviews for those records.
   each person's own credit. Assign outstanding group-owned credit before
   settling Disband. Recheck cutoffs, bookings, confirmations, and assignments
   on save. An unresolved assignment keeps the group available for review.
+- On both devices, keep **Group Purchase History** available from active
+  and disbanded groups, including after all sessions are assigned and with
+  **Track payments** off. Show group-owned receipts and paid upgrades.
+  Allow corrections and conflict review. A purchase owned by a person
+  stays in that person's history even when it pays for a group visit.
+  **Review Overage** lets the owner apply matching sessions or waive
+  overages for selected visits. Keep past adjustments available in
+  **Overage History** after the last open visit is settled.
 
 ## Attendance and payments
 
 - Day allows **Attended** 15 minutes before the start. **No-show**, including
   saving a group with nobody present, becomes available at the start.
-  The attendance circle at the right of a visit records the expected
-  attendees on an eligible visit with a straightforward roster. If the
-  visit has a drop-in or someone planned away, the circle opens the visit
-  panel to review the roster first. Opening the panel creates no outcome.
-  With the panel open, the circle saves the checked attendees and their
-  payment choices together. On an eligible attendee’s row, tap `$!` to
-  charge them separately or `$` to use the visit payer. The saved check
-  opens the panel for corrections.
-  Show matching available credit beside the payer symbol. In the panel,
+  The Day circle records an eligible solo visit or a full regular group
+  in one step. Check the current roster even if the card is out of date.
+  For a named drop-in, guest or planned absence, open **Attendees** on Mac
+  or the inline panel on iPhone. Opening or cancelling creates no booking,
+  attendance or charge. A saved mark opens corrections.
+  Day and History start with expected regulars, named drop-ins and guests
+  checked and anyone planned away unchecked. Start with the planned payer
+  choices. Once recorded, use the saved people, guest count and payers.
+  On an eligible row, choose `$!` to charge that person separately or
+  `$` to use the visit payer. Save the roster and payer choices together
+  with **Save** in the sheet or the circle in the iPhone panel. A failed
+  save keeps the draft and shows the error.
+  Show matching available credit beside the payer symbol. In both editors,
   use the selected roster, payer, and booked duration, including credit
   already assigned to this visit. Show the number of people covered after
   the count, as in `7×1` for seven sessions that cover one person. Zero
   matching sessions leaves attendance available. The iPhone card shows
-  available credit for the scheduled visit.
-  In Day, **Attendees** adds people to the attendance draft or opens the
-  roster for a future visit. In the iPhone roster, search or choose a client
+  available credit for the scheduled visit. Read planned attendees,
+  attendance, payment tracking and balances together. Hide the count
+  if the plan is disputed, stale or unavailable. If attendance or
+  planned attendees fail to load, keep the schedule visible and offer
+  **Try Again**. Withhold the count and attendance controls until the
+  required details are available. A confirmed zero balance still shows
+  **0 left** when tracking applies.
+  In the iPhone Day panel, **Attendees** adds people to the attendance draft
+  or opens the roster for a future visit. Search or choose a client
   or **Guest** under **Other Attendees**, then save the roster. Keep **Cancel**
   and **Save** visible above the roster while it scrolls or the keyboard is
   open. Put the payer symbol beside an added client’s name. Uncheck anyone
   who did not come and use the circle again to save the correction.
-  The card opens its details even when attendance needs review. Offer
+  The iPhone card opens its details even when attendance needs review. Offer
   available review actions and visit notes there. Scroll just enough to
   reveal the panel as it opens or grows,
   keeping the visit card in view when there is room for both.
@@ -182,6 +220,14 @@ data, backend paths, and native conflict reviews for those records.
   Keep attendance and show **Needs Payment** when credit is unavailable.
   A drop-in payer choice made while recording attendance applies to that
   outcome and leaves the attendee plan intact.
+- In pricing settings, accept whole numbers from 1 through 100 for the
+  maximum number of people per session. Accept localized digits and the
+  local decimal separator. A blank price makes that combination unavailable.
+  Zero makes it free. Show no price fields and disable saving for an invalid
+  maximum, including an older saved value over 100. Keep the original
+  value and rates until the owner changes the maximum and saves. Warn
+  before saving removes rates for larger groups across all plans.
+  Older pricing revisions remain readable for replay, restore and Undo.
 - **Track payments** defaults on and follows the workspace through sync and
   backup. With it off, pricing is optional, group roster size is independent
   of pricing capacity, and new outcomes are free. An unresolved switch
@@ -196,13 +242,35 @@ data, backend paths, and native conflict reviews for those records.
   Refunds are bounded by eligible receipt amounts and available credit.
   A transfer retains the session shape and original funding.
 - Review payment per recorded payer as soon as attendance is saved, including
-  before the scheduled end. In Day, the payment-due icon sits beside the visit
+  before the scheduled end. On both devices show the billed headcount and,
+  when it differs from the booked length, the duration charged. A retained
+  session shows its original length. Distinguish available credit from a
+  session already used. In Day, the payment-due icon sits beside the visit
   name and the visit’s actions offer **Review Payment…**. Applying a full-size
   session to an overage returns the smaller session. **Buy & Apply** records
   and spends from the same receipt atomically. Waiving an overage, taking a
   paid upgrade, or marking a drop-in as complimentary keeps the smaller
   session. An upgrade records the collected difference without issuing
   credit. Each choice preserves the visit and separate personal debits.
+- In **Review Payment**, offer **Record Purchase** only if the visit can
+  accept payment and no eligible session is ready to apply. Recheck the
+  booking, attendance, payer and credit in the purchase transaction.
+  **Record Purchase** saves the receipt first, then tries to apply a
+  session. If that step fails, confirm the purchase and keep the visit
+  open for review. Retry the application without buying again. If the
+  attendance record prevents payment, explain why the actions are absent
+  and keep **Needs Payment** visible.
+- In Day, offer the same reviews in each visit’s menu and accessibility
+  actions, and in expanded details on iPhone. **Review Attendance Conflict…**
+  opens the recorded group choices. **Review Payment…** opens competing
+  payment choices before ordinary settlement. Hide ordinary attendance
+  edits while a choice is pending.
+- When bookings overlap, keep **Review Booking Conflict…** available.
+  For settled group or drop-in attendance, **Resolve Overlapping Attendance…**
+  shows the effect of clearing that visit. Only **Clear Attendance** commits
+  the correction. Return its credit once and preserve the other visit’s
+  charge. Moving or cancelling the cleared visit is a separate choice.
+  Resolve any moved-visit review first.
 - Use linked corrections to clear or replace a saved outcome and return
   credit once. Revalidate the preview before committing. If a move wins
   against a cancellation, or reinstatement returns a cancelled visit,
@@ -212,12 +280,35 @@ data, backend paths, and native conflict reviews for those records.
   roster, and billed duration until review. Keeping the outcome preserves
   those terms. Clearing returns its credit. Collected payments remain in
   payment history.
+  For solo and group bookings, Day shows **Moved visit needs review**.
+  Offer **Review Moved Visit…** in the Mac visit menu and accessibility
+  actions, and in the iPhone visit menu and expanded details. Hide ordinary
+  attendance actions until the review is settled. Both choices keep the
+  new booked time. If a later move missed an earlier clear, offer **Keep
+  Attendance Cleared** without returning credit again.
   A settled clear of shared attendance allows a later solo outcome. Keep
   review for shared attendance with a competing active outcome or missing
   evidence.
+- In **Attendees** and the iPhone Day panel, check the booking, solo and shared
+  attendance revisions (including clears), and attendee plan reviewed
+  when editing began. Check again within the write before recording,
+  replacing or clearing attendance. A stale edit changes neither the
+  ledger nor pending sync work. Keep the draft open. **Review Changes**
+  compares the current attendance and charges with the proposed result.
+  **Use Saved Version** reloads the roster. **Keep My Changes** keeps the
+  draft against that reviewed version. Neither saves. Check the next
+  **Save** again, including the quoted charge for the reviewed selection.
+  A moved or unavailable booking or an unresolved conflict must still
+  pass the usual eligibility and review checks.
 
 ## History, attention, and safe editing
 
+- On iPhone, show **Available Sessions** below **Show sessions** in History
+  whenever billing is visible. Match the client profile’s current balances
+  regardless of the visit filter or search. List positive package balances
+  by duration and number of people, then any **Earlier sessions**. Show
+  **No available sessions** only after a successful read. If balances fail
+  to load, offer **Try Again** and flag any displayed balances as stale.
 - In Client History, a repeat icon beside the date marks booked and projected
   repeating visits that are still on the schedule. A padlock there marks a
   locked time. **Charge Details** in the visit’s menu shows forecast session
@@ -249,9 +340,23 @@ data, backend paths, and native conflict reviews for those records.
   including an edit competing with a cleared note.
 - Revalidate pending edits and review choices against the current revision.
   Cancel discards a draft. Undo and Redo save new edits while the checked
-  change is still valid and preserve unrelated peer edits. On iPhone,
-  resume interrupted profile and visit note drafts in their source
-  workspace. Give drag, hover, and keyboard-only actions a visible touch
+  change is still valid and preserve unrelated peer edits.
+- On Mac, Day and History offer the same note editor for a dated booking
+  or an eligible unbooked repeat. Opening or cancelling creates no booking.
+  **Book Visit & Save Note** commits one visit with its note or saves neither.
+  In a connected workspace, check the original account and workspace again
+  when opening and saving. Losing access hides the editor and prevents the
+  pending edit from being applied under another account or after a restore.
+- On iPhone, resume interrupted profile and visit note drafts in their
+  source workspace after any required Apple Account verification. A note
+  draft follows the same editable booking to a new time. For an unbooked
+  repeat, check the occurrence, time and duration again. Only **Book & Save
+  Note** creates the booking and saves the note together. Keep the original
+  draft and note revision through retries. If the visit no longer qualifies
+  or the saved note changed, let the owner copy the draft and explicitly
+  discard it. Closing this review keeps the draft accessible. Check that a
+  subsequent profile edit saves after saving or discarding the note.
+- Give drag, hover, and keyboard-only actions a visible touch
   route where applicable. Check VoiceOver, larger text, the software
   keyboard, and interrupted or repeated saves when touching those paths.
 - On iPhone, focusing a populated number or decimal keypad field selects the

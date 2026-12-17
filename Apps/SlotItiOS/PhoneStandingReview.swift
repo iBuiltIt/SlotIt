@@ -186,7 +186,7 @@ struct PhoneStandingSkipReview: View {
             List {
                 Section {
                     Text(action.visit.slot.displayName).font(.headline)
-                    if let time = action.visit.time { Text(PhoneStandingFormatting.dateTime(time)) }
+                    Text(PhoneStandingFormatting.occurrence(action.visit))
                 } footer: {
                     switch action {
                     case .skip: Text("This date will be skipped. Later repeats keep their usual schedule.")

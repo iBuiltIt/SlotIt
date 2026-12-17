@@ -60,6 +60,8 @@ struct DevelopmentDirectPrepaidChoiceSyncTests {
         #expect(try await active.upload(chooser) == pending)
         for peer in [chooser, receiver] {
             try check(peer.store, choiceID: id, choice: choice, keep: keep, release: release)
+            let unpaid = try #require(try peer.store.appointments().first { $0.id == release.visitID })
+            #expect(try peer.store.reviewVisitPayment(for: unpaid).first?.canRecordPurchase == true)
             try active.checkRetained(pending, on: peer)
             #expect(try pendingIDs(peer.store).isEmpty)
         }
@@ -70,13 +72,43 @@ struct DevelopmentDirectPrepaidChoiceSyncTests {
         let account = PackagePurchaseAccount.personal(restored.clientID)
         let quote = try #require(try restored.second.store.packagePurchaseOffer(for: account).quote(
             DevelopmentProfileCloudFixture.package, sessions: 1, date: "2026-12-03", planID: restored.originalPlan.id))
+        let visit = try #require(try restored.second.store.appointments().first { $0.id == release.visitID })
+        let due = try #require(try restored.second.store.reviewVisitPayment(for: visit).first)
+        #expect(due.canRecordPurchase)
         let newPurchase = UUID()
-        #expect(try restored.second.store.recordPackagePurchase(quote, for: account, id: newPurchase) == .recorded)
+        for _ in 0..<2 {
+            #expect(try restored.second.store.recordPackagePurchase(quote, for: account, id: newPurchase, forVisit: due) == .recorded)
+        }
+        #expect(throws: VisitDropInPaymentError.reviewChanged) {
+            try restored.second.store.recordPackagePurchase(quote, for: account, id: UUID(), forVisit: due)
+        }
         #expect(try await restored.upload(restored.second).map(\.operation.id) == [newPurchase])
         try await restored.fetch([newPurchase], on: restored.first)
         #expect(try restored.first.store.ledgerHistory().first { $0.id == newPurchase }?.fact == .groupPurchase(quote))
         try check(restored.first.store, choiceID: id, choice: choice, keep: keep, release: release, expectedBalance: 1)
         try await restored.checkCaughtUp()
+
+        let line = try #require(try restored.first.store.reviewVisitPayment(for: visit).first)
+        guard case .solo(let preview) = line.settlement else {
+            Issue.record("The released visit should accept the replacement session.")
+            return
+        }
+        let application = UUID()
+        for _ in 0..<2 {
+            try restored.first.store.correctAttendance(appointmentID: visit.id, expectedHeads: preview.outcomeHeads,
+                replacement: preview.replacement, note: "Applied prepaid session", expectedBookingHeads: preview.bookingHeads,
+                expectedImpact: preview.impact, id: application)
+        }
+        #expect(try await restored.upload(restored.first).map(\.operation.id) == [application])
+        try await restored.fetch([application, application], on: restored.second)
+        try await restored.checkCaughtUp()
+        let copy = try restored.restoreLocal(from: restored.second.store, expectedRemainingSessions: 0)
+        for store in [restored.first.store, restored.second.store, copy] {
+            #expect(try store.attendanceReview(appointmentID: keep.visitID).decision == keep.decision)
+            #expect(try store.attendanceReview(appointmentID: release.visitID).decision?.packagePayment == .prepaid(newPurchase))
+            #expect(try store.reviewVisitPayment(for: visit).first?.status == .covered)
+            #expect(try store.ledgerHistory().filter { $0.id == application }.count == 1)
+        }
     }
 
     @Test(arguments: [false, true], [false, true])

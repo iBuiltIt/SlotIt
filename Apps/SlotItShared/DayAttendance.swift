@@ -2,7 +2,92 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
-struct DayAttendanceVisit {
+struct VisitAttendance: Sendable {
+    enum Status: String, Sendable {
+        case attended = "Attended"
+        case noShow = "No Show"
+        case needsReview = "Attendance needs review"
+        case needsPayment = "Needs Payment"
+        case attendeeNeedsPayment = "Attendee needs payment"
+        case overage = "Overage"
+        case paymentConflict = "Payment needs review"
+    }
+
+    let status: Status
+    let attendedCount: Int
+    /// The saved roster when this visit has a settled group or drop-in attendance record.
+    let decision: GroupAttendanceDecision?
+
+    var hasPaymentIssue: Bool {
+        status == .needsPayment || status == .attendeeNeedsPayment || status == .overage
+    }
+
+    private init(_ status: Status, attendedCount: Int = 0, decision: GroupAttendanceDecision? = nil) {
+        self.status = status
+        self.attendedCount = attendedCount
+        self.decision = decision
+    }
+
+    func dayReview(shared: Bool, overlaps: Bool, moved: Bool, prepaidDispute: Bool,
+                   tracksPayments: Bool) -> DayAttendanceReview? {
+        let outcome: DayAttendanceReview.Outcome
+        switch status {
+        case .paymentConflict: outcome = .competingPayment
+        case .needsReview:
+            guard shared else { return nil } // Solo conflicts have a separate reviewer.
+            outcome = .competingAttendance
+        default: outcome = .recorded(shared: shared, paymentDue: hasPaymentIssue)
+        }
+        return .available(for: outcome, overlaps: overlaps, moved: moved,
+                          prepaidDispute: prepaidDispute, tracksPayments: tracksPayments)
+    }
+
+    init?(review: AttendanceReview) {
+        if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
+            self.init(.needsReview)
+            return
+        }
+        guard let decision = review.decision else { return nil }
+        self.init(decision: decision)
+    }
+
+    init(decision: AttendanceDecision) {
+        switch decision.kind {
+        case .attended: self.init(decision.packagePayment == .needsPayment ? .needsPayment : .attended, attendedCount: 1)
+        case .noShow: self.init(.noShow)
+        default: self.init(.needsReview)
+        }
+    }
+
+    init?(groupReview: GroupAttendanceReview) {
+        if groupReview.requiresPaymentChoice {
+            self.init(.paymentConflict, decision: groupReview.decision)
+        } else if groupReview.needsReview {
+            self.init(.needsReview)
+        } else if let decision = groupReview.decision {
+            let status: Status = if case .open = decision.overage { .overage }
+                else if decision.headcount == 0 { .noShow }
+                else if decision.needsPayment { .needsPayment }
+                else if !decision.attendeesNeedingPayment.isEmpty { .attendeeNeedsPayment }
+                else { .attended }
+            self.init(status, attendedCount: decision.headcount, decision: decision)
+        } else {
+            return nil
+        }
+    }
+}
+
+extension DayAttendanceReview {
+    var title: String {
+        switch self {
+        case .overlappingAttendance: "Resolve Overlapping Attendance…"
+        case .competingAttendance: "Review Attendance Conflict…"
+        case .competingPayment, .paymentDue: "Review Payment…"
+        }
+    }
+}
+
+struct DayAttendanceVisit: Identifiable {
     let target: PlannedAttendeesTarget
     let time: AppointmentTime
     let recordedCount: Int?
@@ -32,7 +117,7 @@ struct DayVisitBalances: Sendable {
     func remainingQuarterUnits(clientID: UUID?, group: GroupRoster?, ownerID: UUID?, duration: Int?,
                                people: Int? = nil) -> Int? {
         let headcount = max(1, people ?? group?.members.count ?? 1)
-        if let group {
+        if group != nil {
             guard let ownerID, let duration, (1...1440).contains(duration) else { return nil }
             return 4 * GroupPackage.remainingSessions(duration: duration, headcount: headcount,
                                                       balances: packages[ownerID, default: [:]])
@@ -57,15 +142,12 @@ private func dayMatchingCreditLabel(_ credit: DayAttendanceCredit) -> String {
 
 @MainActor @Observable
 final class DayAttendanceState {
-    enum Saved {
-        case solo(Appointment, AttendanceDecision?)
-        case group(GroupAttendanceSession, GroupAttendanceReview)
-    }
+    typealias Saved = SavedAttendanceRoster
 
     private enum Preview {
-        case solo(AttendanceInput, AttendanceImpact?)
-        case correction(AttendanceCorrectionPreview)
-        case group(GroupAttendancePreview)
+        case booked(AttendanceRosterSession)
+        case standingSolo(AttendanceInput)
+        case standingGroup(GroupAttendancePreview)
     }
 
     struct Person: Identifiable {
@@ -80,17 +162,18 @@ final class DayAttendanceState {
     private(set) var opened: DayAttendanceVisit?
     private(set) var message: String?
     private(set) var savedCount: (id: UUID, count: Int)?
-    private var session: GroupAttendanceSession?
-    private var legacy: AttendanceReview?
-    private var legacyPresent = false
+    private(set) var booked: AttendanceRosterSession?
+    private var standing: GroupAttendanceSession?
     private var draft: GroupAttendanceDraft?
-    private var dropInPayers: Set<UUID> = []
+    private var added = Set<UUID>()
+    private(set) var needsReview = false
+    private(set) var comparison: AttendanceRosterSession?
     private var preview: Preview?
     private var requestID = UUID()
     private var profiles: [ClientProfile] = []
     private var ownerID: UUID?
     private var tracksPayments = false
-    private var waitingForNoShow = false
+    private(set) var waitingForNoShow = false
     private var matchingCreditByClient: [UUID: DayAttendanceCredit] = [:]
 
     func close() {
@@ -99,10 +182,12 @@ final class DayAttendanceState {
     }
 
     private func resetEditor() {
-        session = nil
-        legacy = nil
+        booked = nil
+        standing = nil
         draft = nil
-        dropInPayers = []
+        added = []
+        needsReview = false
+        comparison = nil
         preview = nil
         message = nil
         profiles = []
@@ -121,116 +206,114 @@ final class DayAttendanceState {
         resetEditor()
         opened = visit
         guard allowsAttendance, AttendanceKind.attended.canRecord(for: visit.time, at: now) else { return }
+        load(visit, store: store)
+    }
+
+    var appointment: Appointment? { booked?.appointment ?? standing?.appointment }
+    private var dropIns: [PlannedDropIn] { booked?.dropIns ?? standing?.scheduledDropIns ?? [] }
+    private var away: Set<PlannedAttendeeID> { booked?.away ?? standing?.plannedAway ?? [] }
+    private var saved: AttendanceRosterOutcome { booked?.saved ?? .unrecorded }
+    private var sharedDecision: GroupAttendanceDecision? {
+        if case .shared(let decision) = saved { return decision }
+        return nil
+    }
+    var hasAttendance: Bool { saved != .unrecorded }
+    var clearing: Bool { draft?.clearing == true }
+    var canSave: Bool { preview != nil && comparison == nil && !needsReview }
+    var hasDraft: Bool { draft != nil }
+
+    func load(_ visit: DayAttendanceVisit, store: PracticeStore) {
+        opened = visit
         do {
-            try load(visit, store: store)
-            recheck(store: store)
+            switch visit.target {
+            case .booking(let appointment):
+                let current = try store.attendanceRosterSession(for: appointment)
+                use(current, keepDraft: false, store: store)
+            case .proposal(let visit):
+                let session = try store.groupAttendanceSession(for: visit)
+                profiles = try store.clientProfiles()
+                tracksPayments = try store.tracksPayments()
+                if let group = session.appointment.group {
+                    ownerID = try store.clientGroups().first { $0.id == group.id }?.ownerID
+                }
+                standing = session
+                draft = GroupAttendanceDraft(appointment: session.appointment, saved: .unrecorded,
+                                             dropIns: dropIns, away: away)
+                recheck(store: store)
+            }
         } catch {
             message = Self.errorMessage(error)
         }
     }
 
-    private func load(_ visit: DayAttendanceVisit, store: PracticeStore) throws {
-        switch visit.target {
-        case .booking(let appointment):
-            if appointment.group == nil {
-                let review = try store.attendanceReview(appointmentID: appointment.id)
-                guard !review.hasLedgerConflict, !review.hasPendingOutcome, !review.hasActiveCancellation
-                else { throw AttendanceError.outcomeNeedsReview }
-                if let decision = review.decision {
-                    legacy = review
-                    legacyPresent = decision.kind == .attended
-                    return
-                }
-            }
-            session = try store.groupAttendanceSession(for: appointment)
-        case .proposal(let standing):
-            session = try store.groupAttendanceSession(for: standing)
-        }
-        guard let session, session.review?.needsReview != true, !session.requiresClearingOverlappingBooking
-        else { throw AttendanceError.outcomeNeedsReview }
-        draft = GroupAttendanceDraft(session: session)
-        for dropIn in session.scheduledDropIns {
-            guard case .client(let id) = dropIn.person else { continue }
-            if let saved = session.review?.decision, saved.attendeeIDs.contains(id) {
-                if let payment = saved.attendeePayments[id], payment != .noCharge { dropInPayers.insert(id) }
-            } else if dropIn.usesOwnSessions {
-                dropInPayers.insert(id)
-            }
-        }
-        if let saved = session.review?.decision {
-            let regulars = Set(session.roster.members.map(\.id))
-            for (id, payment) in saved.attendeePayments where !regulars.contains(id) && payment != .noCharge {
-                dropInPayers.insert(id)
-            }
+    func setRecording(_ enabled: Bool, store: PracticeStore) {
+        guard hasAttendance else { return }
+        draft?.clearing = !enabled
+        recheck(store: store)
+    }
+
+    func reviewChanges(store: PracticeStore) {
+        guard let booked, let draft else { return }
+        do {
+            comparison = try store.attendanceRosterSession(for: booked.appointment, reviewing: draft.rosterDraft)
+        } catch {
+            message = Self.errorMessage(error)
         }
     }
 
-    private func loadDetails(store: PracticeStore) throws {
-        profiles = try store.clientProfiles()
-        tracksPayments = try store.tracksPayments()
-        if legacy != nil || showsPlainSolo { loadSoloCredit(store: store) }
-        if let group = session?.appointment.group {
-            ownerID = try store.clientGroups().first { $0.id == group.id }?.ownerID ??
-                store.disbandedClientGroups().first { $0.id == group.id }?.ownerID
+    func use(_ current: AttendanceRosterSession, keepDraft: Bool, store: PracticeStore) {
+        booked = current
+        profiles = current.profiles
+        tracksPayments = current.tracksPayments
+        ownerID = current.ownerID
+        if !keepDraft {
+            added = []
+            draft = GroupAttendanceDraft(appointment: current.appointment, saved: current.saved,
+                                         dropIns: current.dropIns, away: current.away)
         }
-    }
-
-    private func loadSoloCredit(store: PracticeStore) {
-        guard let opened else { return }
-        matchingCreditByClient = [:]
-        matchingCreditByClient[opened.clientID] = try? store.matchingDaySoloCredit(
-            clientID: opened.clientID, time: opened.time, visitID: opened.id)
+        needsReview = false
+        comparison = nil
+        if keepDraft {
+            // Save must revalidate the exact charge shown in the comparison.
+            message = nil
+            waitingForNoShow = false
+            matchingCreditByClient = current.matchingCredit
+            preview = current.proposed == current.saved ? nil : .booked(current)
+        } else {
+            recheck(store: store)
+        }
     }
 
     func preparePanel(store: PracticeStore, now: Date) {
-        guard let opened else { return }
-        if session == nil && legacy == nil && message == nil && AttendanceKind.attended.canRecord(for: opened.time, at: now) {
-            open(opened, store: store, now: now)
-        }
-        guard session != nil || legacy != nil else { return }
-        do { try loadDetails(store: store) }
-        catch { message = Self.errorMessage(error) }
+        guard let opened, draft == nil, message == nil,
+              AttendanceKind.attended.canRecord(for: opened.time, at: now) else { return }
+        load(opened, store: store)
     }
 
     func refreshEligibility(store: PracticeStore) {
         if waitingForNoShow { recheck(store: store) }
     }
 
-    func press(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, acceptsEveryone: Bool = false,
-               onSave: (Saved) -> Void) {
+    func press(_ visit: DayAttendanceVisit, store: PracticeStore, now: Date, onSave: (Saved) -> Void) {
         guard canPress(visit, now: now) else { return }
-        if acceptsEveryone {
-            guard visit.recordedCount == nil, savedCount?.id != visit.id else { return }
-            open(visit, store: store, now: now)
-            if let preview, session?.review?.decision == nil {
-                commit(preview, visit: visit, store: store, onSave: onSave)
-            }
-            close()
-            return
-        }
         if opened?.id == visit.id {
-            if let preview { commit(preview, visit: visit, store: store, onSave: onSave) }
+            guard opened?.target == visit.target else {
+                message = "The visit changed. Reopen the visit to check it."
+                return
+            }
+            save(store: store, onSave: onSave)
             return
         }
-        let recorded = visit.recordedCount != nil || savedCount?.id == visit.id
-        if recorded || visit.reviewsRoster {
-            open(visit, store: store, now: now)
-            return
-        }
-
-        // Check the live roster before using the expected attendees from a closed card.
+        // A card can lag behind a local save or incoming change. Check both versions.
+        let review = count(for: visit) != nil || visit.reviewsRoster
         open(visit, store: store, now: now)
-        guard let session, session.review?.decision == nil,
-              session.scheduledDropIns.isEmpty, session.plannedAway.isEmpty, let preview else { return }
-        commit(preview, visit: visit, store: store, onSave: onSave)
+        guard !review, !hasAttendance, dropIns.isEmpty, away.isEmpty, canSave else { return }
+        save(store: store, onSave: onSave)
     }
 
     func icon(for visit: DayAttendanceVisit) -> String {
-        if opened?.id == visit.id, let preview {
-            if case .solo(let input, _) = preview, input.kind == .noShow { return "minus.circle.fill" }
-            if case .group(let value) = preview, value.operation.decision?.headcount == 0 { return "minus.circle.fill" }
-            if case .correction(let value) = preview, value.replacement?.kind == .noShow { return "minus.circle.fill" }
-            return "checkmark.circle.fill"
+        if opened?.id == visit.id, canSave {
+            return headcount == 0 ? "minus.circle.fill" : "checkmark.circle.fill"
         }
         if let count = count(for: visit) { return count > 0 ? "checkmark.circle" : "minus.circle" }
         return "circle"
@@ -250,7 +333,7 @@ final class DayAttendanceState {
     func canPress(_ visit: DayAttendanceVisit, now: Date) -> Bool {
         guard AttendanceKind.attended.canRecord(for: visit.time, at: now) else { return false }
         guard opened?.id == visit.id else { return true }
-        return preview != nil && (headcount > 0 || AttendanceKind.noShow.canRecord(for: visit.time, at: now))
+        return canSave && (headcount > 0 || AttendanceKind.noShow.canRecord(for: visit.time, at: now))
     }
 
     private func count(for visit: DayAttendanceVisit) -> Int? {
@@ -265,38 +348,36 @@ final class DayAttendanceState {
 
     func refreshed() { savedCount = nil }
 
-    var headcount: Int { legacy != nil ? (legacyPresent ? 1 : 0) : (draft?.attendees.count ?? 0) + (draft?.guestCount ?? 0) }
-    var canAddDropIn: Bool { session != nil }
+    var headcount: Int { (draft?.attendees.count ?? 0) + (draft?.guestCount ?? 0) }
+    var canAddDropIn: Bool { draft != nil }
     var canAddGuest: Bool { (draft?.guestCount ?? 0) < GroupAttendanceDraft.maximumGuests }
     var additionalGuestCount: Int { draft?.additionalGuests ?? 0 }
 
     var people: [Person] {
-        if let session, let draft {
-            let regulars = session.roster.members.sorted {
+        if let appointment, let draft {
+            let members = appointment.group ?? .solo(appointment.client)
+            let regulars = members.members.sorted {
                 if ($0.id == ownerID) != ($1.id == ownerID) { return $0.id == ownerID }
                 return $0.name < $1.name
             }.map { member in
                 Person(id: .client(member.id), name: member.name, clientID: member.id,
-                       groupOwner: member.id == ownerID, away: session.plannedAway.contains(.client(member.id)))
+                       groupOwner: member.id == ownerID, away: away.contains(.client(member.id)))
             }
-            let scheduled = session.scheduledDropIns.map { dropIn in
+            let scheduled = dropIns.map { dropIn in
                 switch dropIn.person {
                 case .client(let id):
                     Person(id: .client(id), name: name(id), clientID: id, dropIn: true,
-                           away: session.plannedAway.contains(.client(id)))
+                           away: away.contains(.client(id)))
                 case .guest:
                     Person(id: .guest(dropIn.id), name: "Guest", dropIn: true,
-                           away: session.plannedAway.contains(dropIn.attendeeID))
+                           away: away.contains(dropIn.attendeeID))
                 }
             }
             let known = Set((regulars + scheduled).compactMap(\.clientID))
-            let added = draft.attendees.union(session.review?.decision?.attendeeIDs ?? []).subtracting(known)
+            let added = draft.attendees.union(sharedDecision?.attendeeIDs ?? []).union(self.added).subtracting(known)
                 .map { id in Person(id: .client(id), name: name(id), clientID: id, dropIn: true) }
                 .sorted { $0.name < $1.name }
             return regulars + scheduled + added
-        }
-        if legacy != nil, case .booking(let appointment) = opened?.target {
-            return [Person(id: .client(appointment.client.id), name: appointment.client.name, clientID: appointment.client.id)]
         }
         return []
     }
@@ -315,7 +396,6 @@ final class DayAttendanceState {
     }
 
     func present(_ person: Person) -> Bool {
-        if legacy != nil { return legacyPresent }
         switch person.id {
         case .client(let id): return draft?.attendees.contains(id) == true
         case .guest(let id): return draft?.scheduledGuests.contains(id) == true
@@ -323,53 +403,43 @@ final class DayAttendanceState {
     }
 
     func setPresent(_ present: Bool, for person: Person, store: PracticeStore) {
-        if legacy != nil { legacyPresent = present }
-        else {
-            switch person.id {
-            case .client(let id): draft?.setAttending(id, attending: present)
-            case .guest(let id): draft?.setScheduledGuest(id, attending: present)
-            }
+        switch person.id {
+        case .client(let id): draft?.setAttending(id, attending: present)
+        case .guest(let id): draft?.setScheduledGuest(id, attending: present)
         }
         recheck(store: store)
     }
 
     func matchingCredit(for person: Person) -> DayAttendanceCredit? {
         guard tracksPayments, let id = person.clientID else { return nil }
-        if (legacy != nil || showsPlainSolo), !present(person) { return nil }
         return matchingCreditByClient[id]
     }
 
-    private var showsPlainSolo: Bool {
-        guard let session, let draft else { return false }
-        return GroupAttendanceDraft.isPlainSolo(draft, session: session)
-    }
-
     func canChargeSelf(_ person: Person) -> Bool {
-        guard let session, tracksPayments, session.review?.decision?.wasRecordedWithPaymentsOff != true,
+        guard !clearing, tracksPayments, sharedDecision?.wasRecordedWithPaymentsOff != true,
               let id = person.clientID, present(person) else { return false }
-        if let previous = session.review?.decision, previous.attendeeIDs.contains(id) {
+        if let previous = sharedDecision, previous.attendeeIDs.contains(id) {
             if previous.attendeePayments[id] == .noCharge { return false }
         } else if profiles.first(where: { $0.client.id == id })?.details.noCharge == true { return false }
         if person.dropIn { return true }
-        return session.appointment.group != nil && (session.review?.decision?.payerID ?? ownerID) != id
+        return appointment?.group != nil && (sharedDecision?.payerID ?? ownerID) != id
     }
 
     func selfPays(_ person: Person) -> Bool {
         guard let id = person.clientID else { return false }
-        return person.dropIn ? dropInPayers.contains(id) : draft?.personalMembers.contains(id) == true
+        return person.dropIn ? draft?.personalDropIns.contains(id) == true : draft?.personalMembers.contains(id) == true
     }
 
     func setSelfPays(_ paying: Bool, person: Person, store: PracticeStore) {
         guard let id = person.clientID else { return }
         if person.dropIn {
-            if paying { dropInPayers.insert(id) } else { dropInPayers.remove(id) }
-            draft?.smallerPackage = nil
+            draft?.setPersonalDropIn(id, paying: paying)
         } else { draft?.setPersonalMember(id, paying: paying) }
         recheck(store: store)
     }
 
     func addDropIn(_ id: UUID?, store: PracticeStore) {
-        if let id { draft?.setAttending(id, attending: true) }
+        if let id { added.insert(id); draft?.setAttending(id, attending: true) }
         else { draft?.addGuest() }
         recheck(store: store)
     }
@@ -380,13 +450,17 @@ final class DayAttendanceState {
     }
 
     var smallerPackage: GroupPackage? {
-        if case .group(let preview) = preview { return preview.smallerPackage }
+        if case .standingGroup(let preview) = preview { return preview.smallerPackage }
+        if case .booked(let review) = preview { return review.smallerPackage }
         return nil
     }
 
     var usesSmallerPackage: Bool {
-        guard let session, let draft else { return false }
-        return draft.showsSmallerPackage(for: session)
+        if let value = draft?.smallerPackage { return value }
+        guard let decision = sharedDecision, let draft, decision.attendeeIDs == draft.attendees,
+              (decision.guestCount ?? 0) == draft.guestCount else { return false }
+        if case .open = decision.overage { return true }
+        return false
     }
 
     func setUsesSmallerPackage(_ value: Bool, store: PracticeStore) {
@@ -396,95 +470,90 @@ final class DayAttendanceState {
 
     private func recheck(store: PracticeStore) {
         preview = nil
+        matchingCreditByClient = [:]
         requestID = UUID()
         message = nil
         waitingForNoShow = false
-        guard let opened else { return }
+        guard let draft, !needsReview else { return }
         do {
-            if let legacy, case .booking(let visit) = opened.target {
-                let kind: AttendanceKind = legacyPresent ? .attended : .noShow
-                guard kind != legacy.decision?.kind else { return }
-                guard let correction = try store.previewAttendanceCorrections(for: visit, replacements: [AttendanceInput(kind)]).first,
-                      correction.outcomeHeads == legacy.headIDs else { throw AttendanceError.outcomeChanged }
-                preview = .correction(correction)
-            } else if let session, let draft {
-                if showsPlainSolo {
+            if !draft.clearing, headcount == 0, let appointment, store.timeUntilNoShow(for: appointment.time) > 0 {
+                throw AttendanceError.noShowBeforeStart
+            }
+            if let booked {
+                let review = try store.attendanceRosterSession(for: booked.appointment, reviewing: draft.rosterDraft,
+                                                               ifCurrent: booked)
+                matchingCreditByClient = review.matchingCredit
+                if review.proposed != review.saved { preview = .booked(review) }
+            } else if let standing {
+                if GroupAttendanceDraft.isPlainSolo(draft, session: standing) {
+                    let appointment = standing.appointment
                     let input = AttendanceInput(draft.attendees.isEmpty ? .noShow : .attended)
-                    let impact: AttendanceImpact?
-                    switch opened.target {
-                    case .booking(let visit): impact = try store.previewAttendance(input, appointmentID: visit.id)
-                    case .proposal: impact = nil
+                    if input.kind == .attended {
+                        matchingCreditByClient[appointment.client.id] = try store.matchingDaySoloCredit(
+                            clientID: appointment.client.id, time: appointment.time, visitID: appointment.id)
                     }
-                    preview = .solo(input, impact)
-                    if tracksPayments { loadSoloCredit(store: store) }
+                    preview = .standingSolo(input)
                 } else {
-                    matchingCreditByClient = [:]
-                    let selection = draft.selection(for: session)
+                    let selection = draft.selection(for: standing)
                     let result = try store.previewDayGroupAttendance(selection.attendees, guestCount: selection.guests,
                         useSmallerPackage: selection.smallerPackage, selfChargingMembers: selection.personalMembers,
-                        selfChargingDropIns: selection.attendees.map { dropInPayers.intersection($0) }, in: session)
+                        selfChargingDropIns: selection.personalDropIns, in: standing)
                     matchingCreditByClient = result.matchingCredit
-                    if result.preview.operation.decision != session.review?.decision { preview = .group(result.preview) }
+                    preview = .standingGroup(result.preview)
                 }
             }
-        } catch {
-            waitingForNoShow = error as? AttendanceError == .noShowBeforeStart
+        } catch { handle(error) }
+    }
+
+    private func handle(_ error: Error) {
+        waitingForNoShow = error as? AttendanceError == .noShowBeforeStart
+        if error as? AttendanceError == .outcomeChanged, booked != nil {
+            needsReview = true
+            preview = nil
+            message = "Attendance has changed. Your changes haven’t been saved."
+        } else {
             message = Self.errorMessage(error)
         }
     }
 
-    private func commit(_ preview: Preview, visit: DayAttendanceVisit, store: PracticeStore, onSave: (Saved) -> Void) {
-        guard opened?.target == visit.target else {
-            message = "The visit changed. Close the panel and open it again."
-            return
-        }
+    func save(store: PracticeStore, onSave: (Saved) -> Void) {
+        guard let preview, let opened, let draft, canSave else { return }
         do {
             let result: Saved
             switch preview {
-            case .solo(let input, let impact):
-                switch visit.target {
-                case .booking(let appointment):
-                    guard let session, let decision = impact?.proposed else { throw AttendanceError.outcomeChanged }
-                    try store.recordAttendance(input, appointmentID: visit.id, expectedBookingHeads: session.bookingHeads,
-                                               expectedDecision: decision, id: requestID)
-                    result = .solo(appointment, decision)
-                case .proposal(let standing):
-                    let saved = try store.saveStandingAttendance(input, for: standing, id: requestID)
-                    result = .solo(saved.appointment, saved.decision)
-                }
-            case .correction(let correction):
-                guard case .booking(let appointment) = visit.target else { throw AttendanceError.outcomeChanged }
-                try store.correctAttendance(appointmentID: visit.id, expectedHeads: correction.outcomeHeads,
-                    replacement: correction.replacement, note: "Corrected attendance from Day",
-                    expectedBookingHeads: correction.bookingHeads, expectedImpact: correction.impact, id: requestID)
-                result = .solo(appointment, correction.impact.proposed)
-            case .group(let group):
-                guard let session else { throw AttendanceError.outcomeChanged }
-                switch try store.saveGroupAttendance(group, in: session, id: requestID) {
-                case .recorded(let review): result = .group(session, review)
+            case .booked(let review):
+                result = try store.saveAttendanceRoster(draft.rosterDraft, in: review)
+            case .standingSolo(let input):
+                guard let visit = standing?.standingVisit else { throw AttendanceError.outcomeChanged }
+                let saved = try store.saveStandingAttendance(input, for: visit, id: requestID)
+                result = .solo(saved.appointment, saved.decision)
+            case .standingGroup(let group):
+                guard let standing else { throw AttendanceError.outcomeChanged }
+                switch try store.saveGroupAttendance(group, in: standing, id: requestID) {
+                case .recorded(let review): result = .group(standing, review)
                 case .review:
                     recheck(store: store)
                     if self.preview != nil { message = "The session charge changed. Check the counts and save again." }
                     return
                 }
             }
-            savedCount = (visit.id, headcount)
+            savedCount = (opened.id, headcount)
             close()
             onSave(result)
         } catch {
             if error as? AttendanceError == .outcomeChanged || error as? AttendanceError == .outcomeNeedsReview {
                 self.preview = nil
             }
-            message = Self.errorMessage(error)
+            handle(error)
         }
     }
 
     static func errorMessage(_ error: Error) -> String {
         if let conflict = error as? PracticeRevisionConflict { return conflict.localizedDescription }
-        if error is BookingError { return "The visit changed. Close the panel and open it again." }
+        if error is BookingError { return "The visit changed. Reopen the visit to check it." }
         switch error as? AttendanceError {
         case .noShowBeforeStart: return "You can record a no-show once the visit starts."
-        case .outcomeChanged: return "The visit or attendance changed. Close the panel and open it again."
+        case .outcomeChanged: return "The visit or attendance changed. Reopen the visit to check it."
         case .outcomeNeedsReview, .attendeesNeedReview: return "Open the visit’s actions to review attendance."
         case .billingTermsNeedReview: return "Review billing before recording attendance."
         case .appointmentNotEligible: return "Attendance is unavailable for this visit."
@@ -495,7 +564,7 @@ final class DayAttendanceState {
     }
 }
 
-private func dayAttendancePackage(_ package: GroupPackage) -> String {
+func dayAttendancePackage(_ package: GroupPackage) -> String {
     if package.people == 1 { return "\(package.duration)-minute solo session" }
     return "\(package.duration)-minute session for \(package.people)"
 }
@@ -504,12 +573,11 @@ struct DayAttendanceCircle: View {
     let visit: DayAttendanceVisit
     let state: DayAttendanceState
     let now: Date
-    var marksEveryone = false
     let action: () -> Void
 
     var body: some View {
-        let label = marksEveryone && state.displayedCount(for: visit) == nil ? "Mark attended" : state.label(for: visit)
-        let symbol = marksEveryone && state.icon(for: visit) == "ellipsis.circle" ? "circle" : state.icon(for: visit)
+        let label = state.label(for: visit)
+        let symbol = state.icon(for: visit)
         Button(action: action) {
             HStack(spacing: 3) {
                 if let count = state.displayedCount(for: visit), count > 1 {
@@ -534,6 +602,7 @@ struct DayAttendanceCircle: View {
     }
 }
 
+#if os(iOS)
 struct DayAttendancePanel: View {
     let visit: DayAttendanceVisit
     let state: DayAttendanceState
@@ -545,14 +614,13 @@ struct DayAttendancePanel: View {
     var correctRoster: (() -> Void)?
     var editNote: (() -> Void)?
     var allowsAttendance = true
-    #if os(macOS)
-    var macPractice: CalendarPractice?
-    #endif
     @State private var showsAttendeePicker = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if canShowAttendance {
+            if let comparison = state.comparison {
+                RosterComparison(state: state, store: store, current: comparison)
+            } else if canShowAttendance {
                 ForEach(state.people) { person in
                     attendee(person)
                 }
@@ -563,16 +631,9 @@ struct DayAttendancePanel: View {
                         Button("Remove Guest") { state.removeGuest(store: store) }.buttonStyle(.borderless)
                     }
                 }
-                attendanceDetails
+                AttendanceOptions(state: state, store: store)
             }
-            visitActions
-            #if os(macOS)
-            if showsAttendeePicker, canShowAttendance, state.canAddDropIn, let macPractice {
-                DropInPicker(practice: macPractice, clients: state.dropInCandidates, allowsGuest: state.canAddGuest,
-                             select: addAttendee)
-                .frame(maxWidth: 320)
-            }
-            #endif
+            if state.comparison == nil { visitActions }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -582,14 +643,12 @@ struct DayAttendancePanel: View {
         .onChange(of: AttendanceKind.noShow.canRecord(for: visit.time, at: now)) { _, canRecord in
             if canRecord, canShowAttendance { state.refreshEligibility(store: store) }
         }
-        #if os(iOS)
         .sheet(isPresented: $showsAttendeePicker) {
             if canShowAttendance && state.canAddDropIn {
                 PhoneDropInPicker(catalog: state.attendeeCatalog, candidates: state.dropInCandidates,
                                   title: "Attendees", allowsGuest: state.canAddGuest, onChoose: addAttendee)
             }
         }
-        #endif
     }
 
     private var canShowAttendance: Bool {
@@ -616,24 +675,78 @@ struct DayAttendancePanel: View {
             }
             .toggleStyle(DayAttendanceCheckbox(fillsWidth: false))
             .accessibilityIdentifier(person.clientID.map { "day.attending.\($0.uuidString)" } ?? "day.attending.guest")
-            if let id = person.clientID {
-                if state.canChargeSelf(person) {
-                    payerButton(for: person, id: id)
-                } else if let matching = state.matchingCredit(for: person) {
-                    payerMark("$", matching: matching)
-                        .accessibilityLabel(dayMatchingCreditLabel(matching))
-                }
-            }
-            #if os(iOS)
+            AttendancePayer(state: state, store: store, person: person)
             Spacer(minLength: 0)
-            #endif
             if let id = person.clientID, let openClient {
                 Button("View") { openClient(id) }
                     .buttonStyle(.borderless)
-                    #if os(iOS)
                     .frame(minWidth: 44, minHeight: 44)
-                    #endif
                     .accessibilityLabel("View \(person.name)")
+            }
+        }
+    }
+
+    private var visitActions: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { actions }
+            VStack(alignment: .leading, spacing: 8) { actions }
+        }
+        .buttonStyle(.borderless)
+    }
+
+    @ViewBuilder private var actions: some View {
+        if let editVisit { Button("Edit Visit…", action: editVisit) }
+        if canShowAttendance && state.canAddDropIn {
+            Button("Attendees") { showsAttendeePicker.toggle() }
+                .accessibilityIdentifier("day.attendees")
+        } else if let correctRoster {
+            Button("Attendees") { correctRoster() }
+                .accessibilityIdentifier("day.attendees")
+        } else if let plannedAttendees {
+            Button("Attendees…", action: plannedAttendees)
+                .accessibilityIdentifier("day.attendees")
+        }
+        if let editNote { Button("Visit Note…", action: editNote) }
+    }
+}
+
+private struct DayAttendanceCheckbox: ToggleStyle {
+    var fillsWidth = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
+                    .accessibilityHidden(true)
+                configuration.label
+                if fillsWidth { Spacer(minLength: 0) }
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(configuration.isOn ? "Checked" : "Unchecked")
+    }
+}
+
+#endif
+
+struct AttendancePayer: View {
+    let state: DayAttendanceState
+    let store: PracticeStore
+    let person: DayAttendanceState.Person
+
+    var body: some View {
+        if let id = person.clientID {
+            if state.canChargeSelf(person) {
+                payerButton(for: person, id: id)
+            } else if let matching = state.matchingCredit(for: person) {
+                payerMark("$", matching: matching)
+                    .accessibilityLabel(dayMatchingCreditLabel(matching))
             }
         }
     }
@@ -670,7 +783,13 @@ struct DayAttendancePanel: View {
         return Text("\(icon) · \(count)")
     }
 
-    @ViewBuilder private var attendanceDetails: some View {
+}
+
+struct AttendanceOptions: View {
+    let state: DayAttendanceState
+    let store: PracticeStore
+
+    @ViewBuilder var body: some View {
         if let smaller = state.smallerPackage {
             Toggle("Use 1 \(dayAttendancePackage(smaller)) and record overage", isOn: Binding(get: { state.usesSmallerPackage },
                 set: { state.setUsesSmallerPackage($0, store: store) }))
@@ -683,61 +802,9 @@ struct DayAttendancePanel: View {
         if let message = state.message {
             Text(message).font(.callout).foregroundStyle(.secondary)
         }
-    }
-
-    private var visitActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 8) { actions }
-            VStack(alignment: .leading, spacing: 8) { actions }
+        if state.needsReview {
+            Button("Review Changes") { state.reviewChanges(store: store) }
+                .buttonStyle(.borderless)
         }
-        .buttonStyle(.borderless)
-    }
-
-    @ViewBuilder private var actions: some View {
-        if let editVisit { Button("Edit Visit…", action: editVisit) }
-        if canShowAttendance && state.canAddDropIn {
-            Button("Attendees") { showsAttendeePicker.toggle() }
-                #if os(macOS)
-                .accessibilityHint(showsAttendeePicker ? "Closes the attendee picker" : "Opens the attendee picker")
-                #else
-                .accessibilityIdentifier("day.attendees")
-                #endif
-        } else if let correctRoster {
-            Button("Attendees") { correctRoster() }
-                #if os(iOS)
-                .accessibilityIdentifier("day.attendees")
-                #endif
-        } else if let plannedAttendees {
-            Button("Attendees…", action: plannedAttendees)
-                #if os(iOS)
-                .accessibilityIdentifier("day.attendees")
-                #endif
-        }
-        if let editNote { Button("Visit Note…", action: editNote) }
-    }
-}
-
-private struct DayAttendanceCheckbox: ToggleStyle {
-    var fillsWidth = true
-
-    func makeBody(configuration: Configuration) -> some View {
-        Button {
-            configuration.isOn.toggle()
-        } label: {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: configuration.isOn ? "checkmark.square.fill" : "square")
-                    .foregroundStyle(configuration.isOn ? Color.accentColor : Color.secondary)
-                    .accessibilityHidden(true)
-                configuration.label
-                if fillsWidth { Spacer(minLength: 0) }
-            }
-            #if os(iOS)
-            .frame(minHeight: 44)
-            #endif
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(.isToggle)
-        .accessibilityValue(configuration.isOn ? "Checked" : "Unchecked")
     }
 }

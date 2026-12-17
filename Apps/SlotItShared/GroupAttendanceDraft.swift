@@ -36,6 +36,50 @@ struct GroupAttendanceDraft: Equatable {
         })
     }
 
+    /// Day and Attendees start with the plan only until an outcome exists.
+    init(appointment: Appointment, saved: AttendanceRosterOutcome, dropIns: [PlannedDropIn],
+         away: Set<PlannedAttendeeID>) {
+        let regulars = Set(appointment.participantIDs)
+        let guests = dropIns.filter { $0.person == .guest }
+        let expectedGuests = guests.filter { !away.contains($0.attendeeID) }
+        let own = dropIns.compactMap { person -> UUID? in
+            guard case .client(let id) = person.person, person.usesOwnSessions else { return nil }
+            return id
+        }
+        personalMembers = []
+        personalDropIns = Set(own)
+        scheduledGuests = []
+        additionalGuests = 0
+        switch saved {
+        case .unrecorded:
+            attendees = regulars.filter { !away.contains(.client($0)) }
+            for person in dropIns where !away.contains(person.attendeeID) {
+                if case .client(let id) = person.person { attendees.insert(id) }
+            }
+            scheduledGuests = Set(expectedGuests.map(\.id))
+        case .solo(let decision):
+            attendees = decision.kind == .attended ? [appointment.client.id] : []
+        case .shared(let decision):
+            attendees = decision.attendeeIDs
+            // Only the number of guests is recorded. Prefer the ones expected that day.
+            let count = decision.guestCount ?? 0
+            let ordered = expectedGuests + guests.filter { away.contains($0.attendeeID) }
+            scheduledGuests = Set(ordered.prefix(count).map(\.id))
+            additionalGuests = count - scheduledGuests.count
+            let separate = Set(decision.attendeePayments.filter { $0.value != .noCharge }.keys)
+            personalMembers = separate.intersection(regulars)
+            personalDropIns.subtract(attendees)
+            personalDropIns.formUnion(separate.subtracting(regulars))
+        }
+    }
+
+    var rosterDraft: AttendanceRosterDraft {
+        if clearing { return .clear }
+        return .record(attendees, guests: guestCount,
+                       separate: personalMembers.union(personalDropIns).intersection(attendees),
+                       useSmallerPackage: smallerPackage)
+    }
+
     var guestCount: Int { additionalGuests + scheduledGuests.count }
 
     func selection(for session: GroupAttendanceSession) -> Selection {
@@ -78,6 +122,7 @@ struct GroupAttendanceDraft: Equatable {
     mutating func setPersonalDropIn(_ id: UUID, paying: Bool) {
         if paying { personalDropIns.insert(id) }
         else { personalDropIns.remove(id) }
+        smallerPackage = nil
     }
 
     mutating func addGuest() {

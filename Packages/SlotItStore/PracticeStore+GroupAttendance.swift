@@ -141,8 +141,8 @@ extension PracticeStore {
         }
     }
 
-    private func matchingCredit(for preview: GroupAttendancePreview, in session: GroupAttendanceSession,
-                                snapshot: LedgerSnapshot) -> [UUID: DayAttendanceCredit] {
+    func matchingCredit(for preview: GroupAttendancePreview, in session: GroupAttendanceSession,
+                        snapshot: LedgerSnapshot) -> [UUID: DayAttendanceCredit] {
         guard snapshot.tracksPayments, let decision = preview.operation.decision, !decision.wasRecordedWithPaymentsOff else { return [:] }
         let duration = session.appointment.time.duration
         var counts: [UUID: DayAttendanceCredit] = [:]
@@ -168,66 +168,6 @@ extension PracticeStore {
         try db.write { db in
             try applyGroupAttendance(preview, in: session, id: id, in: db)
         }
-    }
-
-    /// Replace who came to one saved visit. Turning attendance off clears it and returns the session.
-    /// An empty roster records a no-show. Adding someone changes only this date and applies the session that fits.
-    public func saveAttendanceRoster(for appointment: Appointment, present: Set<UUID>, guests: Int,
-                                     recording: Bool) throws {
-        guard guests >= 0 else { throw AttendanceError.invalidEntry }
-        try db.write { db in
-            guard let booking = try bookingStates(in: db).first(where: { $0.id == appointment.id })
-            else { throw ScheduleError.appointmentUnavailable }
-            guard booking.time == appointment.time, booking.clientID == appointment.client.id,
-                  booking.group == appointment.group else { throw AttendanceError.outcomeChanged }
-            var snapshot = try ledgerSnapshot(db)
-            if !recording {
-                try clearAttendanceRoster(booking, snapshot: snapshot, in: db)
-                return
-            }
-            let solo = snapshot.outcomes[booking.id]
-            let group = snapshot.groupAttendance.reviews[booking.id]
-            let hostOnly = present == [booking.clientID] && guests == 0 && booking.group == nil
-            let nobody = present.isEmpty && guests == 0
-            if group?.decision == nil, let decision = solo?.decision, booking.group == nil, hostOnly || nobody {
-                let kind: AttendanceKind = nobody ? .noShow : .attended
-                if decision.kind != kind {
-                    try applyAttendanceCorrection(appointmentID: booking.id, expectedHeads: solo?.headIDs ?? [],
-                                                  replacement: AttendanceInput(kind), note: "Corrected attendance", in: db)
-                }
-                return
-            }
-            if group?.decision == nil, solo?.decision != nil, booking.group == nil {
-                try applyAttendanceCorrection(appointmentID: booking.id, expectedHeads: solo?.headIDs ?? [],
-                                              replacement: nil, note: "Corrected attendance", in: db)
-                snapshot = try ledgerSnapshot(db)
-            }
-            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, allowsClearingOverlap: true, in: db)
-            let preview = try groupAttendancePreview(present, guestCount: guests, useSmallerPackage: nil, in: session,
-                                                     snapshot: snapshot, appliesPrepaidSession: false,
-                                                     additionalOwnSessions: [], db: db)
-            _ = try applyGroupAttendance(preview, in: session, id: UUID(), in: db)
-        }
-    }
-
-    private func clearAttendanceRoster(_ booking: BookingState, snapshot: LedgerSnapshot, in db: Database) throws {
-        if snapshot.groupAttendance.reviews[booking.id]?.decision != nil {
-            let appointment = try appointment(for: booking, in: db)
-            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, allowsClearingOverlap: true, in: db)
-            let preview = try groupAttendancePreview(nil, guestCount: 0, useSmallerPackage: nil, in: session,
-                                                     snapshot: snapshot, appliesPrepaidSession: false,
-                                                     additionalOwnSessions: [], db: db)
-            _ = try applyGroupAttendance(preview, in: session, id: UUID(), in: db)
-        } else if snapshot.outcomes[booking.id]?.decision != nil {
-            try applyAttendanceCorrection(appointmentID: booking.id, expectedHeads: snapshot.outcomes[booking.id]?.headIDs ?? [],
-                                          replacement: nil, note: "Cleared attendance", in: db)
-        }
-    }
-
-    private func appointment(for booking: BookingState, in db: Database) throws -> Appointment {
-        guard let time = booking.time else { throw AttendanceError.appointmentNotEligible }
-        return Appointment(id: booking.id, client: try Self.client(withID: booking.clientID, in: db),
-                           time: time, group: booking.group)
     }
 
     func applyGroupAttendance(_ preview: GroupAttendancePreview, in session: GroupAttendanceSession,
@@ -312,7 +252,8 @@ extension PracticeStore {
     }
 
     func groupAttendanceSession(for appointment: Appointment, snapshot: LedgerSnapshot,
-                                bookings: [BookingState]? = nil, allowsClearingOverlap: Bool = false, in db: Database) throws
+                                bookings: [BookingState]? = nil, allowsClearingOverlap: Bool = false,
+                                previewingSoloReplacement: Bool = false, in db: Database) throws
         -> GroupAttendanceSession {
         let bookings = try bookings ?? bookingStates(in: db)
         guard let booking = bookings.first(where: { $0.id == appointment.id }),
@@ -327,7 +268,8 @@ extension PracticeStore {
             || PracticeSoloAttendanceClearDelivery.blocksUnsupportedSuccessor(snapshot.outcomes[booking.id]?.headIDs ?? [], in: db) {
             throw AttendanceError.outcomeNeedsReview
         }
-        if booking.group == nil, snapshot.outcomes[booking.id]?.decision != nil || snapshot.hasPendingOutcome(booking.id) {
+        if booking.group == nil, (!previewingSoloReplacement && snapshot.outcomes[booking.id]?.decision != nil)
+            || snapshot.hasPendingOutcome(booking.id) {
             throw AttendanceError.outcomeChanged
         }
         let roster = appointment.group ?? .solo(appointment.client)

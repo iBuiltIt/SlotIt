@@ -17,7 +17,7 @@ public enum BookingError: Error, Equatable {
 
 public struct BookingOperation: Identifiable, Equatable, Sendable {
     public enum Kind: String, Sendable {
-        case create, move, confirm, unconfirm, cancel, skipProposal, restoreProposal, withdraw, reinstate, resolve, resolveCancellation
+        case create, move, confirm, unconfirm, cancel, skipProposal, skipMissingTime, restoreProposal, withdraw, reinstate, resolve, resolveCancellation
 
         public var isConfirmationChange: Bool { self == .confirm || self == .unconfirm }
 
@@ -61,10 +61,10 @@ public struct BookingOperation: Identifiable, Equatable, Sendable {
         self.observesSharedAttendanceClear = observesSharedAttendanceClear
     }
 
-    public var isCancelled: Bool { kind == .cancel || kind == .skipProposal || kind == .resolveCancellation }
+    public var isCancelled: Bool { kind == .cancel || kind == .skipProposal || kind == .skipMissingTime || kind == .resolveCancellation }
 
     public var isStandingSkip: Bool {
-        kind == .skipProposal || (kind == .cancel && standingSlotID != nil && predecessors.isEmpty)
+        kind == .skipMissingTime || kind == .skipProposal || (kind == .cancel && standingSlotID != nil && predecessors.isEmpty)
     }
 }
 
@@ -82,6 +82,7 @@ public struct BookingState: Identifiable, Equatable, Sendable {
     public let heldTimes: [AppointmentTime]
     public let overlappingBookingIDs: Set<UUID>
     public let canRestoreStandingProposal: Bool
+    public let skippedMissingTime: Bool
 
     public var group: GroupRoster? { heads.first?.group }
 
@@ -151,7 +152,7 @@ public enum BookingSchedule {
             BookingState(id: booking.id, clientID: booking.clientID, phase: booking.phase,
                          time: booking.time, heads: booking.heads, confirmationIDs: booking.confirmationIDs,
                          heldTimes: booking.heldTimes, overlappingBookingIDs: overlaps[booking.id, default: []],
-                         canRestoreStandingProposal: booking.canRestoreStandingProposal)
+                         canRestoreStandingProposal: booking.canRestoreStandingProposal, skippedMissingTime: booking.skippedMissingTime)
         }.sorted { $0.id.uuidString < $1.id.uuidString }
     }
 
@@ -205,12 +206,14 @@ public enum BookingSchedule {
         let phase: BookingState.Phase
         let time: AppointmentTime?
         let canRestoreStandingProposal: Bool
+        var skippedMissingTime = false
         var holds: [AppointmentTime] = []
         var confirmationIDs: Set<UUID> = []
         if heads.allSatisfy(\.isCancelled) {
             phase = .cancelled
             time = nil
             let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
+            skippedMissingTime = selectedCancellation(first, in: byID)?.kind == .skipMissingTime
             canRestoreStandingProposal = heads.allSatisfy { selectedCancellation($0, in: byID)?.isStandingSkip == true }
         } else if heads.allSatisfy({ !$0.isCancelled && $0.kind != .withdraw && $0.time == first.time && $0.group == first.group }) {
             let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
@@ -233,10 +236,15 @@ public enum BookingSchedule {
             phase = .conflict
             time = nil
             canRestoreStandingProposal = false
-            for head in heads where !holds.contains(head.time) { holds.append(head.time) }
+            let byID = Dictionary(uniqueKeysWithValues: changes.map { ($0.id, $0) })
+            for head in heads where !holds.contains(head.time) {
+                // A skipped gap has a civil date but no interval to hold.
+                if selectedCancellation(head, in: byID)?.kind != .skipMissingTime { holds.append(head.time) }
+            }
         }
         return BookingState(id: first.appointmentID, clientID: first.clientID, phase: phase, time: time,
                             heads: heads, confirmationIDs: confirmationIDs, heldTimes: holds,
-                            overlappingBookingIDs: [], canRestoreStandingProposal: canRestoreStandingProposal)
+                            overlappingBookingIDs: [], canRestoreStandingProposal: canRestoreStandingProposal,
+                            skippedMissingTime: skippedMissingTime)
     }
 }

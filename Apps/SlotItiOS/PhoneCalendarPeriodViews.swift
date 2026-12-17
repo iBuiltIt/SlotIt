@@ -220,7 +220,7 @@ struct PhoneCalendarMonthView: View {
         if showsAll || day.visits.count <= Self.previewLimit {
             visits = day.visits
         } else if calendar.isDate(day.date, inSameDayAs: now) {
-            visits = Array(day.visits.lazy.filter { now < $0.time.end }.prefix(Self.previewLimit))
+            visits = Array(day.visits.lazy.filter { now < ($0.time?.end ?? .distantFuture) }.prefix(Self.previewLimit))
         } else {
             visits = Array(day.visits.prefix(Self.previewLimit))
         }
@@ -331,7 +331,7 @@ private enum PhoneCalendarDayRow: Identifiable {
 
     var start: Date {
         switch self {
-        case .visit(let visit): visit.time.start
+        case .visit(let visit): visit.time?.start ?? .distantPast
         case .blackout(let block): block.interval.lowerBound
         case .currentTime(let time): time
         }
@@ -369,7 +369,7 @@ private struct PhoneCalendarRow: View {
         case .visit(let visit):
             HStack(spacing: 0) {
                 visitButton(visit)
-                if let removeVisit, visit.removal != nil, visit.time.start > now {
+                if let removeVisit, visit.removal != nil, let time = visit.time, time.start > now {
                     Button { removeVisit(visit) } label: {
                         PhoneRowActionIcon(systemName: "minus.circle")
                     }
@@ -407,9 +407,12 @@ private struct PhoneCalendarRow: View {
     private func visitButton(_ visit: PhoneCalendarProjection.Visit) -> some View {
         Button { openDay(day, visit.visitID) } label: {
             rowContent(title: visit.name, isPaused: visit.status.isPaused, isRepeating: visit.isRepeating) {
-                Text(PhoneCalendarLabels.range(visit.time.start..<visit.time.end, calendar: calendar))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                if let time = visit.time, let bounds = calendar.dateInterval(of: .day, for: day) {
+                    let range = max(time.start, bounds.start)..<min(time.end, bounds.end)
+                    Text(PhoneCalendarLabels.range(range, calendar: calendar))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
                 if let label = visit.status.label { Text(label).font(.subheadline) }
             } indicators: {
                 HStack(spacing: 6) {

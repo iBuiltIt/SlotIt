@@ -20,7 +20,7 @@ import Testing
 
     let preview = try store.previewBookingMove(appointmentID: selected.id, to: target)
     #expect(preview.changes.map(\.appointment.id) == [selected.id, first.id, second.id])
-    #expect(preview.changes.map(\.originalTime.minuteOfDay) == [900, 660, 780])
+    #expect(preview.changes.map { $0.originalTime?.minuteOfDay } == [900, 660, 780])
     #expect(preview.changes.map(\.appointment.time.minuteOfDay) == [660, 750, 810])
     #expect(try practice.operationCounts() == [4, 4])
 

@@ -44,7 +44,7 @@ public enum PracticeSyncDeployment: Sendable {
 /// seen throughout a successful CloudKit lookup for this account.
 struct DevelopmentPracticeSyncIdentity: Codable {
     let account: PracticeSyncAccount
-    let token: Data
+    let token: Data?
 
     static var current: NSObject? { FileManager.default.ubiquityIdentityToken as? NSObject }
 
@@ -54,16 +54,33 @@ struct DevelopmentPracticeSyncIdentity: Codable {
     }
 
     static func cache(_ account: PracticeSyncAccount, identity: NSObject?) -> Data? {
-        guard let identity, identity is NSSecureCoding,
+        guard let identity else {
+            // CloudKit can verify an account even when iCloud Drive has no token.
+            return try? JSONEncoder().encode(Self(account: account, token: nil))
+        }
+        guard identity is NSSecureCoding,
               let token = try? NSKeyedArchiver.archivedData(withRootObject: identity, requiringSecureCoding: true)
         else { return nil }
         return try? JSONEncoder().encode(Self(account: account, token: token))
     }
 
-    static func cachedAccount(from data: Data?, matching identity: NSObject?) -> PracticeSyncAccount? {
-        guard let data, let identity, identity is NSSecureCoding,
-              let cached = try? JSONDecoder().decode(Self.self, from: data),
-              let decoded = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [type(of: identity)], from: cached.token),
+    @MainActor
+    static func offlineAccount(after error: any Error, from data: Data?, matching identity: NSObject?,
+                               currentUser: () async throws -> PracticeSyncAccount) async throws -> PracticeSyncAccount? {
+        guard permitsOfflineAccess(after: error), let data,
+              let cached = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+        guard let token = cached.token else {
+            // Never infer identity from two missing tokens. Only a network
+            // failure permits asking CloudKit for its current user separately.
+            guard identity == nil, let cloud = error as? CKError,
+                  cloud.code == .networkUnavailable || cloud.code == .networkFailure else { return nil }
+            guard try await currentUser() == cached.account else { throw PracticeSyncError.wrongAccount }
+            return cached.account
+        }
+        // Foundation class clusters archive the public coding class, which
+        // can differ from the private concrete class of the live token.
+        guard let identity, identity is NSSecureCoding,
+              let decoded = try? NSKeyedUnarchiver.unarchivedObject(ofClasses: [identity.classForCoder], from: token),
               identity.isEqual(decoded) else { return nil }
         return cached.account
     }
@@ -72,7 +89,7 @@ struct DevelopmentPracticeSyncIdentity: Codable {
         if let issue = error as? CloudKitPracticeSyncError, case .accountUnavailable(let status) = issue {
             return status == .couldNotDetermine || status == .temporarilyUnavailable
         }
-        guard let issue = error as? CKError else { return false }
+        guard let issue = error as? CKError, issue.userInfo[CKErrorUserDidResetEncryptedDataKey] == nil else { return false }
         return [.networkFailure, .networkUnavailable, .serviceUnavailable, .accountTemporarilyUnavailable].contains(issue.code)
     }
 

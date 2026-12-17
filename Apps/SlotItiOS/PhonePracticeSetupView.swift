@@ -75,7 +75,7 @@ struct PhonePracticeSetupView: View {
         .onDisappear(perform: stop)
         .interactiveDismissDisabled(active != nil)
         .sheet(isPresented: $showingRestore) {
-            PhoneBackupView(practice: practice, allowsLocalRestore: true, onRestored: actions.didRestore)
+            PhoneBackupView(practice: practice, destination: .local(actions.didRestore))
         }
     }
 

@@ -359,6 +359,19 @@ private struct PhoneVerificationPractice {
 
         let existingNames = Set(try store.clients().map(\.name))
         for name in ["Avery Example", "Robin Example", "Sam Example"] where !existingNames.contains(name) {
+            if workspace != "Tryout", name == "Avery Example",
+               ProcessInfo.processInfo.arguments.contains("--verification-client-files") {
+                let plan = ClientReference(label: "Example plan", target: .desktopFile)
+                let missing = ClientReference(label: "Missing document", target: .desktopFile)
+                let unlinked = ClientReference(label: "Checklist", target: .desktopFile)
+                let url = directory.appending(path: "Example.txt")
+                try Data("Practice plan for Avery Example".utf8).write(to: url)
+                let locations = [plan.id: try PhoneClientFile(picking: url).location,
+                                 missing.id: ClientFileLocation(url: url, bookmark: Data([0]))]
+                try store.addClientProfile(name: name, details: ClientDetails(references: [plan, missing, unlinked]),
+                                           fileLocations: locations)
+                continue
+            }
             let length = name == "Sam Example" && !includesPricing ? 90 : nil
             try store.addClientProfile(name: name, details: ClientDetails(soloSessionLength: length))
         }
@@ -374,7 +387,51 @@ private struct PhoneVerificationPractice {
             let pricing = SessionPricing(durations: [60], maximumPeople: 3, plans: [plan], defaultPlanID: plan.id)
             _ = try store.saveSessionPricing(pricing, expectedRevisionID: nil)
         }
+        if workspace != "Tryout", ProcessInfo.processInfo.arguments.contains("--verification-calendar-boundaries") {
+            let clients = try store.clients()
+            guard let avery = clients.first(where: { $0.name == "Avery Example" }),
+                  let robin = clients.first(where: { $0.name == "Robin Example" }) else { throw ScheduleError.clientUnavailable }
+            func time(_ date: String, _ minute: Int) throws -> AppointmentTime {
+                try AppointmentTime(civilDate: date, minuteOfDay: minute, zone: zone, duration: 60)
+            }
+            _ = try store.addStandingSlot(clientID: robin.id, startingAt: time("2026-02-21", 1410))
+            _ = try store.addStandingSlot(clientID: robin.id, startingAt: time("2026-03-01", 150))
+            _ = try store.book(clientID: avery.id, at: time("2026-03-01", 45))
+        }
+        if includesPricing, ProcessInfo.processInfo.arguments.contains("--verification-group-finances") {
+            try prepareGroupFinances(store)
+        }
         try Data().write(to: marker, options: .atomic)
+    }
+
+    private func prepareGroupFinances(_ store: PracticeStore) throws {
+        let clients = try store.clients()
+        guard let avery = clients.first(where: { $0.name == "Avery Example" }),
+              let robin = clients.first(where: { $0.name == "Robin Example" }) else { throw ScheduleError.clientUnavailable }
+        let pair = try store.createClientGroup(memberIDs: [avery.id, robin.id],
+                                               defaults: .init(duration: 60, name: "Example Pair"))
+        let doubles = GroupPackage(duration: 60, people: 2)
+        let triples = GroupPackage(duration: 60, people: 3)
+        func buy(_ package: GroupPackage, for account: PackagePurchaseAccount, count: Int) throws {
+            let offer = try store.packagePurchaseOffer(for: account)
+            guard let quote = offer.quote(package, sessions: count, date: "2026-11-20"),
+                  try store.recordPackagePurchase(quote, for: account) == .recorded else { throw AttendanceError.invalidEntry }
+        }
+        let buyer = PackagePurchaseAccount.groupBuyer(groupID: pair.id, clientID: avery.id)
+        try buy(doubles, for: buyer, count: 2)
+        for date in ["2026-12-01", "2026-12-02"] {
+            let time = try AppointmentTime(civilDate: date, minuteOfDay: 600, zone: zone, duration: 60)
+            let visit = try store.book(groupID: pair.id, expectedRevisionID: pair.revisionID, at: time)
+            let session = try store.groupAttendanceSession(for: visit)
+            let preview = try store.previewGroupAttendance([avery.id, robin.id], guestCount: 1,
+                                                            useSmallerPackage: true, in: session)
+            _ = try store.saveGroupAttendance(preview, in: session)
+        }
+        try buy(triples, for: buyer, count: 1)
+        try buy(doubles, for: .group(pair.id), count: 3)
+        try store.movePackageCredit(from: .group(pair.id), to: robin.id, package: doubles, sessions: 3, expectedBalance: 3)
+        try store.disbandGroup(store.previewGroupDisband(groupID: pair.id))
+        try store.setTracksPayments(false)
     }
 }
 #endif

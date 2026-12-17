@@ -46,6 +46,9 @@ public struct BillingCurrency: Hashable, Codable, Sendable {
 }
 
 public struct SessionPricing: Equatable, Codable, Sendable {
+    // Apply only to new edits. Historical revisions can have larger groups.
+    public static let editableCapacity = 1...100
+
     public struct Plan: Identifiable, Equatable, Codable, Sendable {
         public let id: UUID
         public let name: String

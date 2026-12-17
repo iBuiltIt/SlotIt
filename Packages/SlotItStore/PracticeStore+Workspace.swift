@@ -37,6 +37,8 @@ final class PracticeReadCache {
 }
 
 public struct PracticeAttendanceSnapshot: Sendable {
+    public let tracksPayments: Bool
+    public let noChargeClientIDs: Set<UUID>
     public let solo: [UUID: AttendanceReview]
     public let shared: [UUID: GroupAttendanceReview]
     public let sessions: [UUID: SessionBalance]
@@ -61,13 +63,23 @@ public struct PracticeWorkspaceSnapshot: Sendable {
 
 extension PracticeStore {
     public func attendanceSnapshot() throws -> PracticeAttendanceSnapshot {
+        try db.read { try attendanceSnapshot(in: $0) }
+    }
+
+    /// The planned headcount and available credit must describe the same revision.
+    /// Keep either part usable if the other cannot be read.
+    public func dayAttendanceSnapshot() throws -> (plans: DayAttendeePlans?, attendance: PracticeAttendanceSnapshot?) {
         try db.read { db in
-            let ledger = try ledgerSnapshot(db)
-            let balances = try balanceSnapshot(in: db, ledger: ledger)
-            return try PracticeAttendanceSnapshot(solo: attendanceReviews(for: bookingStates(in: db), snapshot: ledger),
-                                                  shared: ledger.groupAttendance.reviews,
-                                                  sessions: balances.sessions, packages: balances.packages)
+            (try? dayAttendeePlans(in: db), try? attendanceSnapshot(in: db))
         }
+    }
+
+    private func attendanceSnapshot(in db: Database) throws -> PracticeAttendanceSnapshot {
+        let ledger = try ledgerSnapshot(db)
+        let balances = try balanceSnapshot(in: db, ledger: ledger)
+        return try PracticeAttendanceSnapshot(tracksPayments: ledger.tracksPayments, noChargeClientIDs: ledger.noChargeClientIDs,
+            solo: attendanceReviews(for: bookingStates(in: db), snapshot: ledger), shared: ledger.groupAttendance.reviews,
+            sessions: balances.sessions, packages: balances.packages)
     }
 
     public func workspaceSnapshot() throws -> PracticeWorkspaceSnapshot {

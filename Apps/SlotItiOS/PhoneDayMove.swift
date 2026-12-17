@@ -36,7 +36,7 @@ struct PhoneDayMove {
         self.origin = origin
         location = origin
         occupied = entries.filter { candidate in
-            guard candidate.id != entry.id else { return false }
+            guard candidate.id != entry.id, !candidate.interval.isEmpty else { return false }
             if case .available = candidate.kind { return false }
             return true
         }

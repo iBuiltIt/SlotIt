@@ -32,6 +32,13 @@ public struct CloudKitPracticeSyncTransport: PracticeSyncRestoreTransport {
         try Task.checkCancellation()
         let status = try await container.accountStatus()
         guard status == .available else { throw CloudKitPracticeSyncError.accountUnavailable(status) }
+        return try await currentUserAccount()
+    }
+
+    /// Identity alone can corroborate a local copy. Cloud operations still
+    /// require the full account status check in verifiedAccount().
+    func currentUserAccount() async throws -> PracticeSyncAccount {
+        try Task.checkCancellation()
         let user = try await container.userRecordID().recordName
         guard !user.isEmpty, user != CKCurrentUserDefaultName else { throw PracticeSyncError.wrongAccount }
         return PracticeSyncAccount(containerIdentifier: containerIdentifier, environment: environment,

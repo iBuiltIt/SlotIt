@@ -9,7 +9,6 @@ struct PhoneGroupAttendanceEditor: View {
     var startWithDropIn = false
     var onReviewRoster: (() -> Void)?
     var allowsClearingAttendance = true
-    var presentationTitle: String? = nil
     var writesEnabled: () -> Bool = { true }
     let didSave: () -> Void
 
@@ -60,7 +59,7 @@ struct PhoneGroupAttendanceEditor: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if dynamicTypeSize.isAccessibilitySize {
+                if showsHeadingAboveForm {
                     Text(title)
                         .font(.title2.bold())
                         .fixedSize(horizontal: false, vertical: true)
@@ -70,7 +69,7 @@ struct PhoneGroupAttendanceEditor: View {
                 }
                 attendanceForm
             }
-            .navigationTitle(dynamicTypeSize.isAccessibilitySize ? "" : title)
+            .navigationTitle(showsHeadingAboveForm ? "" : title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -109,10 +108,13 @@ struct PhoneGroupAttendanceEditor: View {
         }
     }
 
+    private var showsHeadingAboveForm: Bool {
+        dynamicTypeSize.isAccessibilitySize || context?.session.requiresClearingOverlappingBooking == true
+    }
+
     private var title: String {
         if reviewingPayment { return "Review Payment" }
         if context?.session.requiresClearingOverlappingBooking == true { return "Clear Attendance" }
-        if let presentationTitle { return presentationTitle }
         return context?.isCorrection == true ? "Edit Attendance" : "Record Attendance"
     }
 

@@ -137,7 +137,7 @@ struct PhoneCalendarView<DayContent: View>: View {
             Button("Keep Visit", role: .cancel) {}
             Button("Remove This Visit", role: .destructive) { removeVisit(visit) }
         } message: { visit in
-            Text("\(visit.name) · \(PhoneStandingFormatting.dateTime(visit.time))")
+            if let time = visit.time { Text("\(visit.name) · \(PhoneStandingFormatting.dateTime(time))") }
         }
         .alert("Couldn’t update the calendar", isPresented: Binding(
             get: { scheduleError != nil }, set: { if !$0 { scheduleError = nil } }
@@ -331,8 +331,8 @@ struct PhoneCalendarView<DayContent: View>: View {
     }
 
     private func removeVisit(_ visit: PhoneCalendarProjection.Visit) {
-        guard canEditSchedule, let scheduleHistory, let target = visit.removal else { return }
-        guard visit.time.start > practice.now else {
+        guard canEditSchedule, let scheduleHistory, let target = visit.removal, let time = visit.time else { return }
+        guard time.start > practice.now else {
             scheduleError = "This visit has already started."
             return
         }
@@ -343,7 +343,7 @@ struct PhoneCalendarView<DayContent: View>: View {
                 try practice.store.cancelUnrecordedBooking(appointment, expectedRevisionIDs: revisions,
                                                            reason: "Removed from calendar", recording: record)
             case .proposal(let proposal):
-                let date = try AppointmentTime(civilDate: proposal.civilDate, minuteOfDay: 720, zone: visit.time.zone, duration: 1)
+                let date = try AppointmentTime(civilDate: proposal.civilDate, minuteOfDay: 720, zone: time.zone, duration: 1)
                 try practice.store.cancelStandingVisit(slotID: proposal.slot.id, on: date.start, reason: "Skipped this repeat",
                                                       expectedProposal: proposal, recording: record)
             }

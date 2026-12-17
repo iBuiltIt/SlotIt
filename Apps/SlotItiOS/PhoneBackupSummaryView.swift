@@ -39,11 +39,5 @@ struct PhoneBackupSummaryView: View {
                 Text("Back up linked documents separately.")
             }
         }
-        if restoring {
-            Section {
-                Text("Restore saves these records and pending edits on this iPhone.")
-                    .foregroundStyle(.secondary)
-            }
-        }
     }
 }

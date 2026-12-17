@@ -35,7 +35,6 @@ enum PhonePaymentPurchaseSource {
 
 struct PhonePaymentPurchaseEditor: View {
     let practice: PhonePractice
-    let appointment: Appointment
     let source: PhonePaymentPurchaseSource
     let onPurchaseEdit: (PhonePurchaseEditReceipt) -> Void
     let didSave: (String) -> Void
@@ -66,11 +65,10 @@ struct PhonePaymentPurchaseEditor: View {
         case amount = "Amount"
     }
 
-    init(practice: PhonePractice, appointment: Appointment, source: PhonePaymentPurchaseSource,
+    init(practice: PhonePractice, source: PhonePaymentPurchaseSource,
          onPurchaseEdit: @escaping (PhonePurchaseEditReceipt) -> Void, didSave: @escaping (String) -> Void,
          reviewChanged: @escaping (String) -> Void) {
         self.practice = practice
-        self.appointment = appointment
         self.source = source
         self.onPurchaseEdit = onPurchaseEdit
         self.didSave = didSave
@@ -117,7 +115,7 @@ struct PhonePaymentPurchaseEditor: View {
     }
 
     private var quote: GroupPackagePurchase? {
-        guard let billingOffer, let plan, let overrides, let quantity = PhonePricingNumber.whole(sessions),
+        guard let billingOffer, let plan, let overrides, let quantity = PricingNumber.whole(sessions),
               GroupPackagePurchase.sessionCounts.contains(quantity) else { return nil }
         let day = AppointmentTime.dayKey(date, in: practice.calendar)
         return billingOffer.quote(package, sessions: quantity, date: day, planID: plan.id, overrides: overrides)
@@ -132,7 +130,7 @@ struct PhonePaymentPurchaseEditor: View {
         case .practice:
             discount = nil
         case .percentage:
-            guard let amount = PhonePricingNumber.decimal(discountInput, places: 2, locale: locale) else { return nil }
+            guard let amount = PricingNumber.decimal(discountInput, places: 2, locale: locale) else { return nil }
             discount = .percentage(basisPoints: amount)
         case .amount:
             guard let amount = moneyUnits(discountInput) else { return nil }
@@ -264,7 +262,7 @@ struct PhonePaymentPurchaseEditor: View {
     }
 
     private func moneyUnits(_ text: String) -> Int? {
-        PhonePricingNumber.decimal(text, places: currency.fractionDigits, locale: locale, allowsExtraZeros: true)
+        PricingNumber.decimal(text, places: currency.fractionDigits, locale: locale, allowsExtraZeros: true)
     }
 
     private func money(_ amount: Int) -> String {
@@ -280,18 +278,13 @@ struct PhonePaymentPurchaseEditor: View {
                 try practice.store.saveDropInPayment(.purchase(quote), from: payment, id: operationID)
                 didSave("Purchase recorded and 1 session applied to this visit.")
             case .record(let line, _):
-                let lines = try practice.store.reviewVisitPayment(for: appointment)
-                guard let current = lines.first(where: { $0.id == line.id }), current.status == line.status,
-                      current.required == line.required, !current.requiresPayer else {
-                    throw VisitDropInPaymentError.reviewChanged
-                }
                 let account: PackagePurchaseAccount
                 if canChooseBuyer, let buyerID, let group = offer.group {
                     account = .groupBuyer(groupID: group.id, clientID: buyerID)
                 } else {
                     account = line.account
                 }
-                let result = try practice.store.recordPackagePurchase(quote, for: account, id: operationID)
+                let result = try practice.store.recordPackagePurchase(quote, for: account, id: operationID, forVisit: line)
                 if case .review(let latest) = result {
                     reprice(latest)
                     return

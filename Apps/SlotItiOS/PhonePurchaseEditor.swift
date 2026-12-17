@@ -180,50 +180,33 @@ struct PhonePurchaseEditor: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                if let pricing {
-                    if updatedPricing {
-                        Label("Pricing changed. Review the updated quote before recording.", systemImage: "exclamationmark.circle")
-                            .foregroundStyle(.secondary)
+            if receipt != nil {
+                // Keep both actions reachable while the keypad scrolls a price into view.
+                VStack(spacing: 0) {
+                    HStack {
+                        cancelButton.layoutPriority(1)
+                        Spacer()
+                        ViewThatFits(in: .horizontal) {
+                            Text("Edit Purchase").fixedSize()
+                            Text("Edit")
+                        }
+                        .font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        saveButton.buttonStyle(.borderedProminent).layoutPriority(1)
                     }
-                    if staleReceipt {
-                        Text("Open the purchase again to review the latest receipt.").foregroundStyle(.secondary)
-                    } else if receipt?.version.needsReview == true {
-                        Text("Review the receipt and save the terms you want to keep.").foregroundStyle(.secondary)
-                    }
-                    purchaseTerms
-                    if suggestedPrice != nil || receipt != nil {
-                        priceFields
-                        PhonePurchaseTotals(quote: quote, currency: currency,
-                                           taxRate: receipt?.purchase.taxBasisPoints ?? pricing.taxBasisPoints,
-                                           taxIncluded: receipt?.purchase.taxIncludedInPrice ?? pricing.taxIncludedInPrice)
-                    }
-                    if let explanation { Text(explanation).foregroundStyle(.secondary) }
-                } else if loadError {
-                    Section {
-                        Text("Couldn’t load the buyer’s pricing.").foregroundStyle(.secondary)
-                        Button("Try Again") { loadAttempt += 1 }
-                    }
-                } else {
-                    ProgressView("Loading purchase terms")
+                    .padding()
+                    .background(.bar)
+                    purchaseForm
                 }
-            }
-            .navigationTitle(receipt == nil ? "Buy Sessions" : "Edit Purchase")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(saving)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(receipt == nil ? "Record" : "Save", action: save)
-                        .keyboardShortcut("s", modifiers: .command)
-                        .accessibilityLabel(receipt == nil ? "Record Purchase" : "Save Purchase Changes")
-                        .accessibilityIdentifier("save-purchase")
-                        .disabled(quote == nil || saving || staleReceipt || connectedAccess?.isAvailable() == false ||
-                                  (quote == receipt?.purchase && receipt?.version.needsReview == false))
-                }
+                .toolbar(.hidden, for: .navigationBar)
+            } else {
+                purchaseForm
+                    .navigationTitle("Buy Sessions")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) { cancelButton }
+                        ToolbarItem(placement: .confirmationAction) { saveButton }
+                    }
             }
         }
         .interactiveDismissDisabled(hasChanges || saving)
@@ -240,6 +223,52 @@ struct PhonePurchaseEditor: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text(saveError ?? "")
+        }
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel", action: cancel)
+            .keyboardShortcut(.cancelAction)
+            .disabled(saving)
+    }
+
+    private var saveButton: some View {
+        Button(receipt == nil ? "Record" : "Save", action: save)
+            .keyboardShortcut("s", modifiers: .command)
+            .accessibilityLabel(receipt == nil ? "Record Purchase" : "Save Purchase Changes")
+            .accessibilityIdentifier("save-purchase")
+            .disabled(quote == nil || saving || staleReceipt || connectedAccess?.isAvailable() == false ||
+                      (quote == receipt?.purchase && receipt?.version.needsReview == false))
+    }
+
+    private var purchaseForm: some View {
+        Form {
+            if let pricing {
+                if updatedPricing {
+                    Label("Pricing changed. Review the updated quote before recording.", systemImage: "exclamationmark.circle")
+                        .foregroundStyle(.secondary)
+                }
+                if staleReceipt {
+                    Text("Open the purchase again to review the latest receipt.").foregroundStyle(.secondary)
+                } else if receipt?.version.needsReview == true {
+                    Text("Review the receipt and save the terms you want to keep.").foregroundStyle(.secondary)
+                }
+                purchaseTerms
+                if suggestedPrice != nil || receipt != nil {
+                    priceFields
+                    PhonePurchaseTotals(quote: quote, currency: currency,
+                                       taxRate: receipt?.purchase.taxBasisPoints ?? pricing.taxBasisPoints,
+                                       taxIncluded: receipt?.purchase.taxIncludedInPrice ?? pricing.taxIncludedInPrice)
+                }
+                if let explanation { Text(explanation).foregroundStyle(.secondary) }
+            } else if loadError {
+                Section {
+                    Text("Couldn’t load the buyer’s pricing.").foregroundStyle(.secondary)
+                    Button("Try Again") { loadAttempt += 1 }
+                }
+            } else {
+                ProgressView("Loading purchase terms")
+            }
         }
     }
 
@@ -524,7 +553,7 @@ struct PhonePurchaseTotals: View {
 }
 
 func phonePurchaseMoney(_ amount: Int, currency: BillingCurrency, locale: Locale) -> String {
-    currency.amount(amount).formatted(.currency(code: currency.code).precision(.fractionLength(currency.fractionDigits)).locale(locale))
+    currencyAmount(amount, in: currency, locale: locale)
 }
 
 func phonePurchaseDate(_ civilDate: String, zone: TimeZone) -> Date? {

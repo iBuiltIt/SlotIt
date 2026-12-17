@@ -1,9 +1,260 @@
 # Project status
 
-Updated 2026-12-14.
+Updated 2026-12-17.
 
 ## Current focus
 
+- The owner wants to run the whole practice from either device and approved
+  [review findings 1 through 13](20261216-review.md#attendance-and-money),
+  including both parts of [13](20261216-review.md#calendar-and-client-records).
+  The owner approved all six [implementation drift](20261216-review.md#implementation-drift)
+  items, including a maximum of 100 people per session in pricing settings,
+  the removal candidates and retiring **Share Pricing Settings**.
+- The owner approved offline reopening and reconnection for previously
+  verified practices on Mac and iPhone. First use without iCloud and
+  selecting a second account on Mac remain separate decisions.
+  Both apps allow **Sync Now** after an offline launch and retry while
+  active. If iCloud Drive supplies no identity token, open online once
+  with the updated build to save the verified account. Offline reopening
+  then requires CloudKit to return the same user ID.
+- The signed Mac reproduced the missing token. Temporary signed checks
+  on Mac and iPhone 13 each booked a different fake visit and recorded
+  attendance with sync transport simulated offline. Each reopened two
+  pending changes and synced automatically when the simulation ended.
+  A fresh download and iPhone showed the Mac visit with three of four
+  sessions left. Mac History showed the second visit only after iPhone
+  reconnected. After retries each visit had one charge and both devices
+  showed two sessions left. Both normal signed builds launched. Mac
+  **Sync Now** stayed available offline. All 16 focused tests passed,
+  including identity mismatches and lost acknowledgements.
+  The simulation left the separate CloudKit identity lookup available.
+  Repeat on both devices with actual network loss before relying on it.
+- **Save Pricing** queues changes automatically. The signed Mac saved a
+  $84.25 rate in a disposable development iCloud workspace. After automatic
+  sync, a fresh Mac copy downloaded that rate and **Sync Now** completed.
+  Both apps built in local and connected development configurations.
+  All 52 focused tests passed, including initial pricing, interrupted saves,
+  Undo, Redo, retries and profiles waiting for pricing. Two-device delivery
+  used fake transport in this check.
+- iPhone History opens **Attendees** directly. The unused attendance route
+  and ledger helpers are gone. Three simulator tests passed, including
+  a payer change, cancelling **Apply Prepaid Session**, keeping then
+  deleting a visit and recording a no-show. All 24 focused Swift tests
+  passed. Both apps built in local and connected development configurations.
+  The connected builds were compile checks only.
+- Mac and iPhone share the pricing draft and number parser. Both apps
+  built. The Mac verification build and iPhone simulator rejected 500000
+  and warned before removing prices. Mac accepted 100 and kept paid,
+  blank and free rates distinct after relaunch. Three simulator checks
+  passed, including saving a reduction and editing at the largest text
+  size. All 54 focused Swift tests passed, including localized input,
+  stale saves, replay and Undo of a reduction from 101 to 100.
+- Mac and iPhone share the seven History issue labels and payment
+  descriptions. **Review Payment** shows the original charged length when
+  a moved visit keeps a different session. The iPhone confirmation describes
+  the action separately from the credit available in the review. Both
+  apps built and 26 focused shared tests passed. Mac showed the available
+  credit in the local review. The iPhone simulator confirmed that cancelling
+  **Apply Prepaid Session** leaves **Needs Payment** in History.
+- The owner approved the payment follow-up. Both apps recheck the visit
+  when recording a purchase and distinguish a saved receipt from a failed
+  application. The ordinary direct prepaid conflict test settled the
+  released visit with a new session and preserved both charges after
+  replay and restore. In the Mac verification app the transferred session
+  stayed with the selected client and a new purchase settled the other visit.
+  All 48 focused Swift tests passed, including interrupted saves, exact
+  retries and a stale purchase form. Both apps built. The iPhone simulator
+  settled a group payment and cancelled a separate application. Sync
+  checks used fake transport, with no new signed device evidence.
+- **Protected prepaid history.** The trial typed direct conflict still
+  leaves the released visit unpaid. The Mac and iPhone simulator showed
+  the hold in **Review Payment** without offering a purchase or application.
+  Supporting payment here
+  requires replay and backup support for a successor to the exact
+  [typed choice](../Packages/SlotItStore/Sync/PracticeDirectPrepaidChoiceWireEvidence.swift).
+  Check Purchase History for any earlier receipt before buying again.
+- Mac and iPhone show progress while preparing a backup, verifying the
+  saved copy and checking a file for restore. In a Mac release benchmark
+  with 576 bookings, the longest gap between main-thread updates during
+  those operations fell from 1,155 to 21 ms. Mac verified local round
+  trips with 576 and 1,800 bookings. The iPhone simulator cancelled in
+  Files, retried, saved with **Keep Both**, verified the copy and cancelled
+  its preview in a fresh workspace. All 157 focused shared tests passed,
+  including cancellation after file verification, changed destinations,
+  damaged files and interrupted restore. The connected Mac sheet compiled.
+  The new progress indicators still need a signed device walkthrough.
+- iPhone Day, Week and Month read the standing schedule once per load,
+  including paused repeats and repeat markers for bookings. In a release
+  benchmark on Mac with 30 fake clients, 36 standing slots and 576 past
+  visits, Month fell from 346 queries to 18 and from 196 to 33 ms
+  (median of nine warm reads). Week also used 18 queries and Day used 21.
+  The calendar rows matched. Physical iPhone timings remain unmeasured.
+  Both apps built and 73 focused shared tests passed, including a check
+  that a month of repeats uses the same number of database statements as
+  a day. Three simulator tests covered clock changes, overnight visits,
+  repeat markers, removal and Undo.
+- iPhone Day reads attendance, planned attendees, payment tracking
+  and balances together. Four simulator tests covered a solo charge
+  and correction, tracking off, a group using its last session and
+  a drop-in paying separately. A temporary simulator check made the
+  ledger and then the attendee plan unreadable in a fake practice with
+  a note and a blackout. The visit stayed visible without a balance or
+  attendance circle. **Try Again** restored both with one session left.
+  All 25 focused shared tests passed.
+- Mac Day and History no longer request bulk attendance correction
+  previews. In the local Mac verification build, Day applied a prepaid
+  session and resolved a separate attendance conflict as a no-show.
+  Clearing another visit in Day, then recording and clearing it again
+  in History, left one charge and three of four sessions available.
+  Both app builds and both focused shared test runs passed.
+- On iPhone, use **Edit Profile → Add File…** or **Locate File…** on the
+  client card. Tap a label to preview the document. The simulator picked
+  a file in **On My iPhone** for an existing link and a new one, recovered
+  the draft after termination, saved and previewed both after relaunch.
+  It also checked cancellation, an unreadable bookmark, renaming a link
+  and removing another without losing access to the first. In a temporary
+  signed development iCloud check, Mac and iPhone 13 each received the
+  other’s reference without its permission. Both links on iPhone still
+  opened the phone’s local test document after a Mac label change.
+  Choosing an iCloud Drive document in Files on hardware remains unverified.
+  All 14 focused shared tests passed, including local relink, undo,
+  interrupted saves, backup restore and two-way profile delivery.
+  The normal SlotIt Test builds launched on Mac and iPhone 13.
+- On iPhone, open a member’s **Groups** or **Past Groups** to find
+  **Group Purchase History** and **Review Overage…** or **Overage History…**.
+  With tracking off, the simulator rejected reducing a fully assigned
+  receipt, saved a new price on retry, settled one visit and waived
+  another, then showed both adjustments for the disbanded group.
+  **Edit Purchase** keeps **Cancel** and **Save** above the scrolling
+  form while the keypad is open. The personal correction and transfer
+  simulator check also passed. A temporary signed check used the store
+  actions in an isolated development iCloud workspace.
+  Mac received the iPhone 13 date correction and iPhone received the Mac
+  price correction on the same receipt. All three sessions stayed assigned.
+  All 27 focused shared tests passed, including a disputed and settled
+  receipt together after disbanding, a paid upgrade and interrupted saves.
+- Mac and iPhone show overnight repeats on both dates, offer a move or
+  skip for **Needs a new time** and use the booked time in Attendees.
+  The Mac walkthrough and two iPhone simulator tests covered Day, Week,
+  Month, a month boundary, the spring clock change, Skip, Undo and
+  differing device and practice zones. Mac also saved a replacement time.
+  All 45 focused shared tests passed, including replay, conflict holds
+  and backup restore. Matching SlotIt Test builds launched on Mac and
+  iPhone 13 for the owner's walkthrough. Older builds cannot read
+  `skipMissingTime`. Its iCloud delivery still needs a signed check.
+- iPhone Day offers **Book This Visit** and **Lock Time** in the **…**
+  menu for eligible unbooked repeats. Two simulator tests checked both
+  actions on the second solo and group visits, Undo, Redo and the next
+  unbooked repeat. All 12 focused shared tests passed, including keeping
+  bookings after a schedule edit and rejecting a changed or blocked repeat.
+- Both devices offer **Review Sync Issues → Preserved Work…** after
+  replacement. The list requires online Apple Account verification.
+  In separate signed development workspaces, both identified a move,
+  attendance and a two-line draft. The Mac exported the text, reopened
+  the list after relaunch, kept it on cancellation and cleared it on
+  confirmed discard. A temporary iPhone 13 check verified the export
+  contents and discarded the reviewed work. A newer client remained
+  pending and then synced. All 44 focused tests passed, including
+  changed archive contents, multiple moves and interrupted discard.
+  Check the Files picker and confirmation UI directly on iPhone.
+  Some other edits show only their type and ID.
+- Fresh Mac and iPhone setup can recover an interrupted replacement on
+  the original Apple Account. Signed development checks used four isolated
+  workspaces with no local copy or initiating journal on the recovering
+  device. Mac cancelled an incomplete upload and iPhone cancelled a
+  complete staged upload. Each reopened generation 1 with one booking
+  and six sessions. After Cutover each finished generation 2 with one
+  booking and four sessions. A new client left no pending edit in each
+  case and survived iPhone relaunch after Cutover. Mac checks used the
+  setup controls. Temporary iPhone checks called the screen’s actions
+  directly. Check the iPhone confirmation UI and repeat after prior-zone
+  retirement on signed hardware. All 63 focused tests passed.
+- A connected iPhone can start **Restore on All Devices** from **Settings
+  → Backup & Restore**. A temporary signed check called the restore code on
+  iPhone 13 in a disposable development iCloud workspace. It rejected a
+  damaged file and changed pending work. After interruption in Staging,
+  cancelling kept both clients. Continuing a second interrupted restore
+  opened the backup's one client and one booking. A new client survived
+  relaunch with no pending edits. All 55 focused checks passed, including
+  changed bindings and preservation of an unsent move and draft. The
+  simulator exported and reopened a file, verified that discard was off
+  and reached confirmation. Automation couldn’t find a separate **Cancel**
+  button in the popover. The signed UI runner timed out before launch.
+  Check dismissal and the full Files flow on the iPhone 13, which has
+  the normal updated SlotIt Test build.
+- Mac Day loads notes for the whole day. In the local verification build,
+  clearing the client filter and switching clients in both directions
+  showed the correct current and previous notes. **Edit Note…** opened
+  the saved text. An unbooked repeat showed its previous note and stayed
+  unbooked after cancelling the editor. Seven focused store tests passed.
+- In a signed development workspace, Mac Day and History each edited the
+  same dated note and booked a separate repeat with **Book Visit & Save
+  Note**. Day showed one visit per occurrence and both the current and
+  previous note. A simulated account-change notification closed each
+  editor and required verification. The unbooked repeat and saved note
+  stayed unchanged. A real account switch remains a release check. All
+  32 focused store and sync tests passed, including rejected saves under
+  another account or generation and rollback after an interrupted write.
+- iPhone reopens unfinished visit notes after workspace verification.
+  **Book & Save Note** commits an unchanged repeat and its note together.
+  A moved booking keeps its draft. For a changed visit or newer saved
+  note, use **Copy Draft** and **Discard Draft**. **Done** keeps the text
+  available through **Review Draft**. On development iCloud, the signed
+  iPhone 13 recovered a future repeat after force-quit, booked it once
+  with its note, then recovered another draft after Mac moved a separate
+  booking from 9 am to 2 pm. Mac showed both notes at the correct times.
+  A new client saved on iPhone afterward. Three simulator relaunch checks
+  and 34 focused store and sync tests passed, including a peer cancellation,
+  a newer saved note, a failed save and retry. For a cancelled visit the
+  simulator showed the text and both actions, then **Review Draft** after
+  **Done**. Clipboard contents and discard confirmation remain unchecked
+  in the UI.
+- Day offers overlap, roster and payment reviews in visit menus, accessibility
+  actions and expanded iPhone details. On development iCloud, signed Mac
+  and iPhone 13 each resolved a roster, chose a payer, and cleared then
+  cancelled one paid overlap. Both showed four and five credits left on the
+  two packages. Mac History confirmed one charge per retained visit,
+  including an ordinary payment settled from Day. The Mac accessibility
+  actions were exercised directly. Spoken VoiceOver remains unchecked.
+  The 64 focused store and domain tests and 19 sync tests passed. The
+  iPhone simulator opened an early payment from Day details and the menu,
+  settled it and verified one session charged in History.
+- iPhone History and the client profile share **Available Sessions**.
+  On the signed iPhone 13, History, Day and the profile agreed on five
+  remaining two-person sessions after one charge against six. Simulator
+  checks passed for exhausted credit after payment and returning a solo
+  session without changing two-person credit. The shared display’s loader
+  kept earlier credit separate from three package types. All 17 focused
+  store tests passed.
+- Day offers **Review Moved Visit…** for solo and group bookings from the
+  Mac visit menu and accessibility actions, and the iPhone visit menu and
+  expanded details. Ordinary attendance edits wait for review. Signed
+  SlotIt Test on iPhone 13 recorded attendance with sync paused while Mac
+  moved four group visits. After reconnecting to development iCloud and
+  using **Sync Now**, each device kept one outcome and cleared another.
+  Both showed the new times and four of six credits left. Mac History
+  showed two charges. Clearing a paid solo visit on Mac kept the moved
+  time and returned one credit on both devices. When a later move caused
+  an overlap, both apps offered both reviews. All 29 focused store and
+  sync tests passed.
+- Day and History share the attendance draft and payer choices. A plain solo
+  visit or full regular group still takes one click or tap. A drop-in, guest,
+  planned absence or saved mark opens **Attendees** on Mac or the iPhone
+  Day panel. A failed save leaves the draft open for correction or retry.
+  In the Mac verification build, changing a drop-in to pay separately in
+  History returned the two-person credit and changed the host’s charge to
+  a solo session. Cancelling a repeat review left the balance unchanged.
+  On iPhone Simulator, Day blocked an early no-show. History kept a guest
+  unchecked and saved a switch from separate payment to the visit payer.
+  A disposable Day model check forced a failed save and retried the
+  retained draft. The 29 focused store checks passed, including credit
+  returns, payment tracking off, no-charge attendees and repeat bookings.
+- A stale attendance save or clear keeps the draft for **Review Changes**.
+  Choosing a version returns to editing and the next save checks again.
+  Store checks covered a second editor and repeated peer replay. Simulated
+  local changes while editing were checked in Day and History on Mac and
+  iPhone Simulator. Delivery while editing still needs a signed two-device
+  check.
 - The owner approved including named drop-ins in **Filter by client** on
   Mac and iPhone. Day, Week, Month, and Overview include planned drop-ins
   and people added at attendance, whoever pays. The selection follows you
@@ -112,15 +363,10 @@ Updated 2026-12-14.
   spot, and Calendar, Clients, and Overview with repeated clicks on the same
   **Forward** spot. **Block Time** opened and **Cancel** closed it. That
   window had no clients.
-- **Attendees** stays available after attendance is saved on both platforms.
-  On Mac, the current Day circle records the expected roster from a closed
-  card. Right-click a booked visit for the **Attendees** sheet. On iPhone,
-  open the Day card for inline attendance, payer choice, and matching session
-  counts. Tap the saved mark to reopen that panel. Both History menus open
-  **Attendees**. Turning **Attendance recorded** off and saving clears the
-  outcome and returns the session. Saving a different roster applies only
-  to that date. The store test covered a changed roster, returned credit,
-  payment due, and clearing attendance.
+- For a correction, open **Attendees** from the visit menu in Day or
+  History. Turning **Attendance recorded** off and saving clears the
+  outcome and returns the session. A different roster applies only to
+  that date.
 - History uses **…** for **Attendees**, **Review Payment**, conflict reviews,
   schedule actions, notes, and reminders when available. Click or tap **$**
   for a recorded charge or scheduled forecast. **$!** marks payment due.
@@ -207,20 +453,21 @@ Updated 2026-12-14.
   Passive delivery timing still needs a dedicated check.
 - **Track payments** and early attendance have app and shared checks.
   Verify delivery on the matching signed installs before relying on them.
-- **Review Payment** is available once attendance is saved and payment is due.
-  The local Mac walkthrough, iPhone simulator, and shared tests cover
+- The local Mac walkthrough, iPhone simulator, and shared tests cover
   settling a group visit before its scheduled end. Verify this workflow on
-  matching current TestFlight installs. The earlier purchase Undo walkthrough
-  stopped at menu navigation after opening payment review.
+  matching current TestFlight installs. The iPhone purchase Undo check
+  from History remains open. Its test still looks for **Attendance…**
+  in Day and expects a matching purchase in **Review Payment** to remain
+  unapplied. Use the attendance circle and a purchase that leaves the
+  visit unpaid when revisiting that test.
 - Signed Mac and iPhone 13 verification showed a one-off note on the first
   repeat before the one-off started or attendance was saved. Two edits to
   that note appeared in **Review Sync Issues** on both devices after the
   iPhone reconnected from simulated offline. The choice saved on iPhone
   cleared the issue on both, and Mac showed the chosen text after **Sync Now**.
-- The signed Mac stopped at account verification on cold launch with its
-  iCloud transport simulated offline. Account switching, mixed builds,
-  passive and cellular timing, a peer returning during restore, and
-  lost-initiator recovery still need signed release evidence. See the
+- Account switching, mixed builds, passive and cellular timing,
+  a peer returning during restore, and
+  recovery after prior-zone retirement still need signed release evidence. See the
   [signed checks](sync.md#signed-release-checks) and
   [release checklist](building.md#release-readiness).
 - The iPhone simulator checked **Menu → Clients** from a card, History,
@@ -242,7 +489,6 @@ Updated 2026-12-14.
 
 - Connected restore currently requires the same SlotIt data ID. Decide
   whether to allow an explicit replacement from a verified backup with a
-  different ID. Decide which earlier backup versions to support and the
-  export format for work preserved after replacement.
+  different ID. Decide which earlier backup versions to support.
 - Agree on acceptable sync delay and the supported iPhone hardware range
   when reviewing release results.

@@ -153,6 +153,14 @@ struct PhoneStandingChange {
 }
 
 enum PhoneStandingFormatting {
+    static func occurrence(_ visit: StandingVisit) -> String {
+        if let time = visit.time { return dateTime(time) }
+        let zone = visit.slot.firstTime.zone
+        guard let date = try? AppointmentTime(civilDate: visit.civilDate, minuteOfDay: 720, zone: zone, duration: 1)
+        else { return visit.civilDate }
+        return date.start.formatted(Date.FormatStyle(date: .complete, time: .omitted, timeZone: zone))
+    }
+
     static func dateTime(_ time: AppointmentTime) -> String {
         var format = Date.FormatStyle(date: .abbreviated, time: .shortened)
         format.timeZone = time.zone

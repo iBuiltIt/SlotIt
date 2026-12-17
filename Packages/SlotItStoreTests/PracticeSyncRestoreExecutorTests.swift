@@ -4,6 +4,151 @@ import GRDB
 import Testing
 
 @Suite struct PracticeSyncRestoreExecutorTests {
+    @Test func firstPublicationCannotBeReviewedAsAReplacement() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let attempt = PracticeSyncHead.Attempt(id: UUID(), target: fixture.prior.generation, prior: nil)
+        let head = PracticeSyncHead(account: fixture.account, practiceID: fixture.prior.practiceID,
+                                    phase: .staging(attempt), highestAllocatedGeneration: 1)
+        let revision = PracticeSyncHeadRevision(head: head, changeTag: "first")
+        let cloud = FakeRestoreTransport(account: fixture.account, revision: revision, zones: [:])
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        await #expect(throws: PracticeSyncError.initializationInProgress) {
+            try await executor.reviewRecovery(revision)
+        }
+        #expect(await cloud.revision == revision)
+    }
+
+    @Test func unreadableStagingStillAllowsKeepingAVerifiedPrior() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let cloud = fixture.cloud(with: staged)
+        await cloud.failReading(staged.target, with: .invalidBaseline)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let review = try await executor.reviewRecovery(staged.head)
+        #expect(review.canCancel && !review.canFinish)
+        await cloud.failReading(staged.target, with: .cloudEncryptionReset)
+        await #expect(throws: PracticeSyncError.cloudEncryptionReset) {
+            try await executor.reviewRecovery(staged.head)
+        }
+        #expect(await cloud.revision == staged.head)
+    }
+
+    @Test func cleanSetupShowsTheCloudDiscardDecisionAndHonorsAnUnconfirmedAbort() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging(discardUnsent: true)
+        let cloud = fixture.cloud(with: staged)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let review = try await executor.reviewRecovery(staged.head)
+        #expect(review.discardsUnsent && review.canFinish && review.canCancel)
+        await cloud.failBeforeAbort()
+        await #expect(throws: FakeLoss.interrupted) {
+            try await executor.resolveRecovery(review, action: .cancel)
+        }
+        let reopened = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let retry = try await reopened.reviewRecovery(staged.head)
+        #expect(retry.canCancel && !retry.canFinish)
+        #expect(try await reopened.resolveRecovery(retry, action: .cancel) == fixture.prior)
+    }
+
+    @Test func cleanSetupCanOnlyCancelAnIncompleteUploadWithVerifiedPrior() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let cloud = fixture.cloud(with: staged)
+        await cloud.dropZone(staged.target)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let review = try await executor.reviewRecovery(staged.head)
+        #expect(review.canCancel && !review.canFinish && !review.isCommitted)
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) {
+            try await executor.resolveRecovery(review, action: .finish)
+        }
+        #expect(try await executor.resolveRecovery(review, action: .cancel) == fixture.prior)
+        #expect(await cloud.revision.head.phase == .active(fixture.prior.generation))
+        #expect(await cloud.created.isEmpty)
+        #expect(await cloud.retired.isEmpty)
+    }
+
+    @Test func cleanSetupCanFinishCompleteStagingWithoutInitiatorsManifestOrJournal() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let cloud = fixture.cloud(with: staged, manifest: false)
+        let review = try await PracticeSyncRestoreExecutor(transport: cloud, store: fixture.journal()).reviewRecovery(staged.head)
+        #expect(review.canCancel && review.canFinish && !review.isCommitted)
+        #expect(try await cloud.contents(of: staged.target)?.manifest == nil)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        #expect(try await executor.resolveRecovery(review, action: .finish) == staged.target)
+        #expect(await cloud.retired.map(\.binding) == [fixture.prior])
+        #expect(await cloud.created.isEmpty)
+    }
+
+    @Test func cleanSetupRechecksBothCopiesAndTheExactReviewedRevision() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let staged = try fixture.staging()
+        let cloud = fixture.cloud(with: staged)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let review = try await executor.reviewRecovery(staged.head)
+        await cloud.dropZone(fixture.prior)
+        await #expect(throws: PracticeSyncRestoreError.priorZoneUnverified) {
+            try await executor.resolveRecovery(review, action: .cancel)
+        }
+        #expect(try await !executor.reviewRecovery(staged.head).canCancel)
+        try await cloud.saveHead(staged.head.head, replacing: staged.head)
+        for action in [PracticeSyncRecoveryReview.Action.cancel, .finish] {
+            await #expect(throws: PracticeSyncError.headChanged) {
+                try await executor.resolveRecovery(review, action: action)
+            }
+        }
+        #expect(await cloud.retired.isEmpty)
+        #expect(await cloud.submittedAborts.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func cleanSetupAfterCutoverCanOnlyFinishTheVerifiedTarget(priorRetired: Bool) async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cutover = try fixture.cutover()
+        let cloud = fixture.cloud(with: cutover)
+        if priorRetired { await cloud.dropZone(fixture.prior) }
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let review = try await executor.reviewRecovery(cutover.head)
+        #expect(review.isCommitted && !review.canCancel && review.canFinish)
+        await #expect(throws: PracticeSyncRestoreError.actionUnavailable) {
+            try await executor.resolveRecovery(review, action: .cancel)
+        }
+        #expect(try await executor.resolveRecovery(review, action: .finish) == cutover.target)
+        #expect(await cloud.retired.count == (priorRetired ? 0 : 1))
+    }
+
+    @Test func lostTargetOrChangedAccountCannotAuthorizeRetirement() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanUp() }
+        let cutover = try fixture.cutover()
+        let cloud = fixture.cloud(with: cutover)
+        let executor = PracticeSyncRestoreExecutor(transport: cloud, store: try fixture.journal())
+        let review = try await executor.reviewRecovery(cutover.head)
+        let other = PracticeSyncAccount(containerIdentifier: fixture.account.containerIdentifier,
+                                        environment: .development, userRecordName: "Other")
+        let switched = FakeRestoreTransport(account: other, revision: cutover.head, zones: [:])
+        await #expect(throws: PracticeSyncError.wrongAccount) {
+            try await PracticeSyncRestoreExecutor(transport: switched, store: fixture.journal())
+                .resolveRecovery(review, action: .finish)
+        }
+        await cloud.dropZone(cutover.target)
+        await #expect(throws: PracticeSyncRestoreError.recoveryRequired) {
+            try await executor.resolveRecovery(review, action: .finish)
+        }
+        await #expect(throws: PracticeSyncRestoreError.recoveryRequired) {
+            try await executor.reviewRecovery(cutover.head)
+        }
+        #expect(await cloud.contains(fixture.prior))
+        #expect(await cloud.retired.isEmpty)
+    }
+
     @Test func startOverTargetSurvivesReopenInOnlyTheInitiatingJournal() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanUp() }
@@ -500,10 +645,10 @@ private struct Fixture {
 
     func cleanUp() { try? FileManager.default.removeItem(at: directory) }
 
-    func staging() throws -> (head: PracticeSyncHeadRevision, target: PracticeSyncBinding) {
+    func staging(discardUnsent: Bool = false) throws -> (head: PracticeSyncHeadRevision, target: PracticeSyncBinding) {
         var evidence = PracticeSyncRestoreEvidence(accepted: prior)
         try evidence.observe(active, verifiedAccount: account)
-        let claim = try PracticeSyncRestore.claim(source, replacing: prior, using: evidence)
+        let claim = try PracticeSyncRestore.claim(source, replacing: prior, using: evidence, discardUnsent: discardUnsent)
         guard case .staging(let attempt) = claim.replacement.phase else { throw PracticeSyncError.invalidHead }
         return (PracticeSyncHeadRevision(head: claim.replacement, changeTag: "staging"),
                 evidence.binding(for: attempt.target))
@@ -625,6 +770,7 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
     private var loseAbortAndNextRead = false
     private var failRead = false
     private var raceCutover = false
+    private var readErrors: [PracticeSyncZoneID: PracticeSyncError] = [:]
 
     init(account: PracticeSyncAccount, revision: PracticeSyncHeadRevision, zones: [PracticeSyncZoneID: PracticeSyncZoneContents]) {
         self.account = account
@@ -646,6 +792,7 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
     func cutoverOnAbort() { raceCutover = true }
     func contains(_ binding: PracticeSyncBinding) -> Bool { zones[binding.generation.zone] != nil }
     func dropZone(_ binding: PracticeSyncBinding) { zones.removeValue(forKey: binding.generation.zone) }
+    func failReading(_ binding: PracticeSyncBinding, with error: PracticeSyncError) { readErrors[binding.generation.zone] = error }
     func operationCount(in binding: PracticeSyncBinding) -> Int { zones[binding.generation.zone]?.operations.count ?? 0 }
 
     func verifiedAccount() -> PracticeSyncAccount { account }
@@ -734,6 +881,7 @@ private actor FakeRestoreTransport: PracticeSyncRestoreTransport {
 
     func contents(of binding: PracticeSyncBinding) throws -> PracticeSyncZoneContents? {
         guard binding.account == account else { throw PracticeSyncError.wrongAccount }
+        if let error = readErrors[binding.generation.zone] { throw error }
         if !contains(binding) { events.append(.missing(binding)) }
         return zones[binding.generation.zone]
     }

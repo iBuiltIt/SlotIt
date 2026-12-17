@@ -2,7 +2,7 @@ import SlotItDomain
 import SwiftUI
 
 struct PhonePricingPlanEditor: View {
-    @Binding var plan: PhonePricingDraft.Plan
+    @Binding var plan: PricingDraft.Plan
     let durations: [Int]
     let capacity: Int?
     let currency: BillingCurrency
@@ -105,7 +105,7 @@ struct PhonePricingPlanEditor: View {
         }
     }
 
-    private func priceRow(_ rate: PhonePricingDraft.Rate) -> some View {
+    private func priceRow(_ rate: PricingDraft.Rate) -> some View {
         let people = rate.people == 1 ? "1 person" : "\(rate.people.formatted()) people"
         let stacked = dynamicTypeSize.isAccessibilitySize
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
@@ -131,7 +131,7 @@ struct PhonePricingPlanEditor: View {
         }
     }
 
-    private func priceBinding(_ rate: PhonePricingDraft.Rate) -> Binding<String> {
+    private func priceBinding(_ rate: PricingDraft.Rate) -> Binding<String> {
         Binding {
             plan.rates[rate] ?? ""
         } set: { text in

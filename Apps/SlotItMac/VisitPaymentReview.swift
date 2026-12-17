@@ -18,7 +18,7 @@ struct VisitPaymentReview: View {
     @State private var reassign: VisitPaymentLine?
     @State private var dropInAction: DropInRequest?
     @State private var loading = true
-    @State private var loadFailed = false
+    @State private var loadError: String?
     @State private var notice: String?
     @State private var error: String?
     @State private var requestID = UUID()
@@ -44,8 +44,9 @@ struct VisitPaymentReview: View {
                 .foregroundStyle(.secondary)
             if loading {
                 ProgressView("Checking payment…")
-            } else if loadFailed {
-                Button("Try Again") { load() }
+            } else if let loadError {
+                Text(loadError)
+                Button("Try Again") { load(message: notice) }
             } else if lines.isEmpty {
                 Text("There’s no payment to apply to this visit.").foregroundStyle(.secondary)
             } else {
@@ -66,9 +67,9 @@ struct VisitPaymentReview: View {
         .padding(22)
         .frame(width: 510)
         .task { load() }
-        .sheet(item: $purchase) { request in
+        .sheet(item: $purchase, onDismiss: { load(message: notice) }) { request in
             GroupPurchaseEditor(practice: practice, account: request.line.account, offer: request.offer,
-                                package: request.line.required, pricingPlanID: request.line.pricingPlanID) {
+                                paymentLine: request.line) {
                 applyPurchasedSession(for: request.line)
             }
         }
@@ -93,7 +94,7 @@ struct VisitPaymentReview: View {
             Button("Cancel", role: .cancel) {}
             Button("Waive Overage") { if let preview = line.waiver { settle(.overage(preview)) } }
         } message: { line in
-            if let used = line.used { Text("Keep the session already used from \(used.label).") }
+            Text(line.waiverDescription)
         }
         .saveError($error)
     }
@@ -114,14 +115,14 @@ struct VisitPaymentReview: View {
             if case .personal(let id) = line.account, let details = practice.clientSidebarDetails[id] {
                 Text(details).font(.caption).foregroundStyle(.secondary)
             }
-            Text(accountDescription(line)).font(.callout).foregroundStyle(.secondary)
-            Text(creditDescription(line)).fixedSize(horizontal: false, vertical: true)
-            if line.settlement != nil || line.status == .needsPayment || line.status == .overage {
+            Text(line.accountDescription(for: appointment)).font(.callout).foregroundStyle(.secondary)
+            Text(line.creditDescription(locale: locale)).fixedSize(horizontal: false, vertical: true)
+            if !line.paymentOnHold && (line.status == .needsPayment || line.status == .overage) {
                 HStack {
                     if let settlement = line.settlement {
                         Button("Apply Prepaid Session") { settle(settlement) }
                             .accessibilityLabel("Apply Prepaid Session for \(line.name)")
-                    } else if !line.requiresPayer && line.dropInPayment == nil {
+                    } else if line.canRecordPurchase {
                         Button("Record Purchase…") { openPurchase(for: line) }
                             .accessibilityLabel("Record Purchase for \(line.name)")
                     }
@@ -144,8 +145,8 @@ struct VisitPaymentReview: View {
                     }
                 }
             }
-            if line.noChargeGuests > 0 {
-                Text(line.noChargeGuests == 1 ? "1 guest attended at no charge." : "\(line.noChargeGuests) guests attended at no charge.")
+            if let guests = line.noChargeGuestDescription {
+                Text(guests)
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
@@ -155,53 +156,11 @@ struct VisitPaymentReview: View {
         dropInAction = DropInRequest(action: action, payment: payment)
     }
 
-    private func accountDescription(_ line: VisitPaymentLine) -> String {
-        let title: String
-        switch line.account {
-        case .group, .groupBuyer: title = "Group visit"
-        case .personal: title = line.isHost && appointment.group != nil ? "Group visit" : "Personal balance"
-        }
-        guard line.status != .noCharge else { return title }
-        let count = line.required.people
-        return "\(title) · \(count) \(count == 1 ? "person" : "people") billed"
-    }
-
-    private func creditDescription(_ line: VisitPaymentLine) -> String {
-        let available = line.available.map { package in
-            line.availableOwnerName.map { "\($0)’s \(package.label) package" } ?? package.label
-        }
-        switch line.status {
-        case .noCharge:
-            return "No charge."
-        case .waived:
-            return line.used.map { "Overage waived. Used 1 session from \($0.label)." } ?? "Overage waived."
-        case .covered:
-            if let upgrade = line.upgrade {
-                let total = currencyAmount(upgrade.quote.charge, in: upgrade.quote.currency, locale: locale)
-                return "Used one \(upgrade.base.people)-person session and recorded a \(total) upgrade."
-            }
-            return line.used.map { "Used 1 session from \($0.label)." } ?? "Payment applied."
-        case .needsPayment:
-            if line.requiresPayer { return "Choose who pays for this visit." }
-            if available == nil, let base = line.dropInPayment?.base {
-                return "No prepaid session covers the full visit. A \(base.people)-person session is available."
-            }
-            return available.map { "Available to apply · 1 session from \($0)." }
-                ?? "No eligible prepaid sessions."
-        case .overage:
-            guard let used = line.used else { return "Overage needs review." }
-            if let available {
-                return "Return 1 session to \(used.label) and use 1 from \(available)."
-            }
-            return "Used 1 session from \(used.label). No eligible prepaid sessions cover the full visit."
-        }
-    }
-
     private func openPurchase(for line: VisitPaymentLine) {
         do {
             let current = try practice.store.reviewVisitPayment(for: appointment)
-            guard let currentLine = current.first(where: { $0.id == line.id }), !currentLine.requiresPayer else {
-                load(message: "The payer changed. Review the updated visit before recording a purchase.")
+            guard let currentLine = current.first(where: { $0.matchesReview(line) }), currentLine.canRecordPurchase else {
+                load(message: "The payment changed. Review the visit before recording a purchase.")
                 return
             }
             purchase = PurchaseRequest(line: currentLine, offer: try practice.store.packagePurchaseOffer(for: currentLine.account))
@@ -211,52 +170,46 @@ struct VisitPaymentReview: View {
     }
 
     private func load(message: String? = nil) {
+        notice = message
         do {
             lines = try practice.store.reviewVisitPayment(for: appointment)
-            notice = message
-            loadFailed = false
+            loadError = nil
         } catch {
             lines = []
-            notice = saveMessage(error)
-            loadFailed = true
+            loadError = saveMessage(error)
         }
         loading = false
     }
 
     private func applyPurchasedSession(for line: VisitPaymentLine) {
-        do {
-            let updated = try practice.store.reviewVisitPayment(for: appointment)
-            guard let current = updated.first(where: { $0.account == line.account && $0.isHost == line.isHost }),
-                  let settlement = current.settlement else {
-                load(message: "Purchase recorded. This visit still needs a session that covers it.")
-                return
+        let outcome = VisitPurchaseApplication.finish(line, read: {
+            try practice.store.reviewVisitPayment(for: appointment)
+        }, apply: apply)
+        if outcome == .complete { dismiss() }
+        else { load(message: outcome.message) }
+    }
+
+    private func apply(_ settlement: VisitPaymentLine.Settlement) throws {
+        switch settlement {
+        case .solo(let preview):
+            try practice.correctAttendance(preview, id: requestID)
+        case .shared(let session, let preview):
+            if case .review = try practice.saveGroupAttendance(preview, in: session, id: requestID) {
+                throw VisitDropInPaymentError.reviewChanged
             }
-            settle(settlement)
-            let after = try practice.store.reviewVisitPayment(for: appointment)
-            if after.allSatisfy({ $0.status != .needsPayment && $0.status != .overage }) {
-                dismiss()
-            } else {
-                load(message: "Purchase recorded and 1 session applied to this visit.")
-            }
-        } catch {
-            load(message: "Purchase recorded. Review the available credit for this visit.")
+        case .overage(let preview):
+            try practice.saveGroupOverages(preview)
         }
+        requestID = UUID()
     }
 
     private func settle(_ settlement: VisitPaymentLine.Settlement) {
         do {
-            switch settlement {
-            case .solo(let preview):
-                try practice.correctAttendance(preview, id: requestID)
-            case .shared(let session, let preview):
-                if case .review = try practice.saveGroupAttendance(preview, in: session, id: requestID) {
-                    load(message: "The available sessions changed. Review the updated payment.")
-                    return
-                }
-            case .overage(let preview):
-                try practice.saveGroupOverages(preview)
-            }
-            requestID = UUID()
+            try apply(settlement)
+            load()
+        } catch VisitDropInPaymentError.reviewChanged {
+            load(message: "The available sessions changed. Review the updated payment.")
+        } catch AttendanceError.outcomeNeedsReview {
             load()
         } catch AttendanceError.outcomeChanged {
             load(message: "The visit or its sessions changed. Review the updated payment.")

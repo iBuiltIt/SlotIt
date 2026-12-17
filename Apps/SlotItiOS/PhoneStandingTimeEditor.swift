@@ -256,7 +256,7 @@ struct PhoneStandingTimeEditor: View {
     private var isCreating: Bool { purpose.subject == nil }
     private var hasEditableFields: Bool { isCreating || visitSchedule != nil }
     private var seriesOccurrence: StandingVisit? {
-        allowsRepeatEdits && !purpose.resolvingBlackout ? visitSchedule?.occurrence : nil
+        allowsRepeatEdits && !purpose.resolvingBlackout && purpose.originalTime != nil ? visitSchedule?.occurrence : nil
     }
     private var canConvert: Bool {
         allowsRepeatEdits && !purpose.resolvingBlackout &&
@@ -420,10 +420,10 @@ struct PhoneStandingTimeEditor: View {
         }
     }
 
-    private func changeRow(_ name: String, from oldTime: AppointmentTime, to newTime: AppointmentTime) -> some View {
+    private func changeRow(_ name: String, from oldTime: AppointmentTime?, to newTime: AppointmentTime) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             Text(name).font(.headline)
-            Text("From \(PhoneStandingFormatting.dateTime(oldTime))").foregroundStyle(.secondary)
+            if let oldTime { Text("From \(PhoneStandingFormatting.dateTime(oldTime))").foregroundStyle(.secondary) }
             Text("To \(PhoneStandingFormatting.dateTime(newTime))")
         }
         .accessibilityElement(children: .combine)

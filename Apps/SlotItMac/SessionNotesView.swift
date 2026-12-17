@@ -2,18 +2,38 @@ import SwiftUI
 import SlotItDomain
 import SlotItStore
 
-struct SessionNoteRequest: Identifiable {
-    enum Target {
-        case booking(UUID)
-        case proposal(StandingVisit)
-    }
+struct SessionNoteEditing: DynamicProperty {
+    @Environment(\.requiresVerifiedSessionNoteEditing) var requiresVerification
+    @Environment(\.sessionNoteComparisonAccess) private var access
 
+    @MainActor
+    func request(target: SessionNoteEditTarget, name: String, time: AppointmentTime,
+                 note: SessionNote?) -> SessionNoteRequest? {
+        if requiresVerification && access == nil { return nil }
+        let request = SessionNoteRequest(target: target, name: name, time: time, note: note,
+                                         verifiedAccess: requiresVerification ? access : nil)
+        return request.canEdit ? request : nil
+    }
+}
+
+struct SessionNoteRequest: Identifiable {
     let id = UUID()
-    let target: Target
+    let target: SessionNoteEditTarget
     let name: String
     let time: AppointmentTime
-    var note: SessionNote?
-    var verifiedAccess: SessionNoteComparisonAccess? = nil
+    let note: SessionNote?
+    let verifiedAccess: SessionNoteComparisonAccess?
+
+    @MainActor var canEdit: Bool {
+        guard let verifiedAccess else { return true }
+        return verifiedAccess.allowsEdits && verifiedAccess.saveEdit != nil && verifiedAccess.isAvailable()
+    }
+
+    // A menu may stay open while the account or workspace changes.
+    @MainActor
+    func action(_ present: @escaping (Self) -> Void) -> () -> Void {
+        { if canEdit { present(self) } }
+    }
 
     var title: String { note?.text == nil ? "Add Note…" : "Edit Note…" }
     var dateLabel: String {
@@ -44,8 +64,7 @@ struct SessionNoteEditor: View {
     private var hasChanges: Bool { SessionNote.content(text) != request.note?.text }
 
     private var canReadNote: Bool {
-        if let access = request.verifiedAccess { return access.isAvailable() }
-        return !requiresVerifiedNoteEditing
+        (!requiresVerifiedNoteEditing || request.verifiedAccess != nil) && request.canEdit
     }
 
     var body: some View {

@@ -32,7 +32,7 @@ struct PhoneSkippedVisitsView: View {
                         Button { review = row } label: {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.visit.slot.displayName).font(.headline)
-                                Text(PhoneStandingFormatting.dateTime(row.time)).foregroundStyle(.secondary)
+                                Text(PhoneStandingFormatting.occurrence(row.visit)).foregroundStyle(.secondary)
                             }
                             .accessibilityElement(children: .combine)
                         }
@@ -75,7 +75,6 @@ struct PhoneSkippedVisitsView: View {
 
 struct PhoneSkippedVisit: Identifiable, Sendable {
     let visit: StandingVisit
-    let time: AppointmentTime
     let heads: Set<UUID>
 
     var id: UUID { visit.id }
@@ -90,11 +89,11 @@ struct PhoneSkippedVisit: Identifiable, Sendable {
         // Leave an ambiguous series out of the restore choices.
         let byID = Dictionary(grouping: candidates, by: \.id)
         return byID.values.compactMap { visits -> Self? in
-            guard visits.count == 1, let visit = visits.first, let time = visit.time,
+            guard visits.count == 1, let visit = visits.first,
                   let skip = skips[visit.id], !skip.headIDs.isEmpty,
                   visit.slot.isActive(on: visit.civilDate), visit.slot.group?.id == skip.group?.id,
                   snapshot.groupAttendanceReviews[visit.id]?.blocksBookingEdit != true else { return nil }
-            return Self(visit: visit, time: time, heads: skip.headIDs)
-        }.sorted { ($0.time.start, $0.id.uuidString) < ($1.time.start, $1.id.uuidString) }
+            return Self(visit: visit, heads: skip.headIDs)
+        }.sorted { ($0.visit.time?.start ?? .distantPast, $0.id.uuidString) < ($1.visit.time?.start ?? .distantPast, $1.id.uuidString) }
     }
 }

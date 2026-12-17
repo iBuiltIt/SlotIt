@@ -135,7 +135,7 @@ enum PracticeObsoleteRawPendingRows {
 
 extension PracticeStore {
     /// Count saved business intents once each, including edits waiting for dependencies.
-    package func localPracticeSyncPendingCount(for binding: PracticeSyncBinding) throws -> Int {
+    public func localPracticeSyncPendingCount(for binding: PracticeSyncBinding) throws -> Int {
         try db.read { db in
             try PracticeBookingSync.requireBinding(binding, in: db)
             return try PracticeObsoleteRawPendingRows.outboxTables(in: db).reduce(0) { total, table in

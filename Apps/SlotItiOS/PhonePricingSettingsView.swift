@@ -21,10 +21,9 @@ struct PhonePricingSettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.locale) private var locale
     @Environment(\.scenePhase) private var scenePhase
-    @State private var draft = PhonePricingDraft()
-    @State private var baseline: PhonePricingDraft?
+    @State private var draft = PricingDraft()
+    @State private var baseline: PricingDraft?
     @State private var revisionID: UUID?
-    @State private var draftLocale: Locale?
     @State private var newDuration = ""
     @State private var navigation = PhoneSheetNavigation<Page>()
     @State private var request = Load()
@@ -50,7 +49,8 @@ struct PhonePricingSettingsView: View {
     private var hasChanges: Bool { baseline != nil && (draft != baseline || !newDuration.isEmpty) }
     private var accessAvailable: Bool { syncAccess == nil || syncAccess?.binding() != nil }
     private var canSave: Bool {
-        accessAvailable && baseline != nil && draft != baseline && !needsReload && !loadFailed && !opening && !saving
+        accessAvailable && baseline != nil && draft != baseline && !needsReload && !loadFailed &&
+            !opening && !saving && draft.capacity != nil
     }
 
     var body: some View {
@@ -209,6 +209,9 @@ struct PhonePricingSettingsView: View {
                     .multilineTextAlignment(.trailing)
                     .accessibilityIdentifier("pricing-maximum-people")
             }
+            if let notice = draft.capacityNotice {
+                Text(notice).font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(draft.durations, id: \.self) { duration in
                 HStack {
                     Text("\(duration) minutes")
@@ -231,10 +234,6 @@ struct PhonePricingSettingsView: View {
                 .accessibilityIdentifier("pricing-add-duration")
         } header: {
             Text("Sessions")
-        } footer: {
-            if draft.ratesAboveCapacity, let capacity = draft.capacity {
-                Text("Saving will remove prices for more than \(capacity) people.")
-            }
         }
         .disabled(needsReload)
     }
@@ -299,7 +298,7 @@ struct PhonePricingSettingsView: View {
         .disabled(needsReload)
     }
 
-    private func planBinding(_ plan: PhonePricingDraft.Plan) -> Binding<PhonePricingDraft.Plan> {
+    private func planBinding(_ plan: PricingDraft.Plan) -> Binding<PricingDraft.Plan> {
         Binding {
             draft.plans.first(where: { $0.id == plan.id }) ?? plan
         } set: { replacement in
@@ -314,13 +313,10 @@ struct PhonePricingSettingsView: View {
     }
 
     private func addDuration() {
-        guard let duration = PhonePricingNumber.whole(newDuration), (1...1440).contains(duration),
-              !draft.durations.contains(duration) else {
-            error = "Enter a duration from 1 to 1,440 minutes that you haven’t added yet."
+        guard draft.addDuration(newDuration) else {
+            error = PricingDraft.durationNotice
             return
         }
-        draft.durations.append(duration)
-        draft.durations.sort()
         newDuration = ""
     }
 
@@ -341,11 +337,10 @@ struct PhonePricingSettingsView: View {
                 needsReload = true
                 return
             }
-            let loaded = PhonePricingDraft(settings, locale: locale)
+            let loaded = PricingDraft(settings, locale: locale)
             draft = loaded
             baseline = loaded
             revisionID = revision
-            draftLocale = locale
             newDuration = ""
             needsReload = false
             savedNotice = false
@@ -362,17 +357,16 @@ struct PhonePricingSettingsView: View {
     }
 
     private func save() {
-        guard canSave, let draftLocale else { return }
+        guard canSave else { return }
         saving = true
         defer { saving = false }
         do {
-            let next = try draft.settings(locale: draftLocale)
+            let next = try draft.settings()
             let binding = syncAccess?.binding()
             guard syncAccess == nil || binding != nil else { return }
             let (before, after) = try practice.store.editSessionPricing(next, expectedRevisionID: revisionID)
-            let saved = PhonePricingDraft(after.settings, locale: draftLocale)
-            draft = saved
-            baseline = saved
+            draft.keepSavedValues(after.settings)
+            baseline = draft
             revisionID = after.revisionID
             savedNotice = true
             if before != after { onEdit(PhonePricingEditReceipt(before: before, after: after)) }
@@ -382,25 +376,9 @@ struct PhonePricingSettingsView: View {
         } catch AttendanceError.billingTermsNeedReview {
             error = "Pricing changes need review before you can save."
         } catch let problem as SessionPricingError {
-            error = message(problem)
+            error = draft.message(problem)
         } catch {
             self.error = "Couldn’t save pricing. Try again."
-        }
-    }
-
-    private func message(_ problem: SessionPricingError) -> String {
-        switch problem {
-        case .invalidDuration: "Enter a session length from 1 to 1,440 minutes."
-        case .invalidCapacity: "Enter a whole number of people, starting at 1."
-        case .invalidPlan: "Give each pricing plan a different name."
-        case .invalidDefaultPlan: "Choose an available default price plan."
-        case .invalidPrice:
-            "Enter prices from 0 to 10,000,000 \(draft.currency.code) using the currency’s decimal places."
-        case .invalidTaxRate: "Enter a tax rate from 0% to 100%, with up to two decimal places."
-        case .invalidDiscountBands:
-            "Enter increasing whole-number limits and discounts from 0% to 100%, with up to two decimal places."
-        case .invalidCurrency: "Choose an available currency."
-        case .settingsChanged: "Reload saved pricing to continue."
         }
     }
 }

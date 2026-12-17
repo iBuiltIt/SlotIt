@@ -7,8 +7,8 @@ struct PhoneDay: Sendable {
     let clients: [Client]
     let groups: [ClientGroup]
     let groupOwners: [UUID: UUID]
-    let balances: DayVisitBalances?
-    let noChargeClientIDs: Set<UUID>
+    let attendanceUnavailable: Bool
+    let plansUnavailable: Bool
     let clientWebLinks: [UUID: [ClientReference]]
     let entries: [Entry]
     let pausedBookingIDs: Set<UUID>
@@ -46,18 +46,15 @@ struct PhoneDay: Sendable {
         let span = day.start..<day.end
         let profiles = includesVisitDetails ? try store.clientProfiles() : []
         let clients = includesVisitDetails ? profiles.map(\.client) : try store.clients()
-        let states = try store.bookingStates()
+        let projectionDates = StandingVisit.candidateStartDays(for: day.start, calendar: calendar)
+        let standing = try store.standingCalendar(on: projectionDates)
+        let states = standing.bookingStates
         let statesByID = Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) })
         let names = Dictionary(uniqueKeysWithValues: clients.map { ($0.id, $0.name) })
         let bookings = try store.appointments()
-        let trainerBlocks = try store.trainerBlocks()
+        let trainerBlocks = standing.trainerBlocks
         let blocks = trainerBlocks.compactMap { $0.occurrence(on: day.start) }
         let skippedBlackouts = trainerBlocks.compactMap { $0.skippedOccurrence(on: day.start) }
-        let yesterday = calendar.date(byAdding: .day, value: -1, to: day.start)
-        let projectionDates = [yesterday, day.start].compactMap { $0 }
-        let proposals = try store.projectedStandingVisits(on: projectionDates).flatMap { $0 }
-        let blockedProposals = try projectionDates.flatMap { try store.standingVisitsNeedingNewTime(on: $0) }
-        let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
 
         var entries: [Entry] = bookings.compactMap { booking in
             let interval = booking.time.start..<booking.time.end
@@ -72,11 +69,13 @@ struct PhoneDay: Sendable {
                                      interval: visible, kind: .hold(state, name: name)))
             }
         }
-        for (visits, needsNewTime) in [(proposals, false), (blockedProposals, true)] {
+        for (visits, needsNewTime) in [(standing.unblocked, false), (standing.blocked, true)] {
             for visit in visits {
-                guard let time = visit.time, let interval = clipped(time.start..<time.end, to: span) else { continue }
+                guard visit.appears(on: day.start, calendar: calendar) else { continue }
+                // An unplaced repeat sorts at the top without occupying any time.
+                let interval = visit.time.flatMap { clipped($0.start..<$0.end, to: span) } ?? day.start..<day.start
                 entries.append(Entry(id: "day.standing.\(visit.id)", interval: interval,
-                                     kind: .standing(visit, needsNewTime: needsNewTime)))
+                                     kind: .standing(visit, needsNewTime: needsNewTime || visit.time == nil)))
             }
         }
         for block in blocks {
@@ -86,17 +85,22 @@ struct PhoneDay: Sendable {
         let civilDate = AppointmentTime.dayKey(day.start, in: calendar)
         if clients.contains(where: { $0.isActive(on: civilDate) }) {
             let hours = try store.practiceHours()
-            let occupied = states.flatMap(\.occupiedTimes) + proposals.compactMap(\.time)
+            let occupied = states.flatMap(\.occupiedTimes) + standing.unblocked.compactMap(\.time)
             let unavailable = occupied.map { $0.start..<$0.end } + blocks.map(\.interval)
             entries += openings(in: day, calendar: calendar, hours: hours, outside: unavailable)
         }
         entries.sort { ($0.interval.lowerBound, $0.id) < ($1.interval.lowerBound, $1.id) }
         let visibleBookings = bookings.filter { $0.time.start < day.end && day.start < $0.time.end }
-        let visibleProposals = (proposals + blockedProposals).filter { visit in
+        let visibleProposals = (standing.unblocked + standing.blocked).filter { visit in
             guard let time = visit.time else { return false }
             return time.start < day.end && day.start < time.end
         }
-        let notes = try store.calendarSessionNotes(for: visibleBookings, proposals: visibleProposals)
+        let details = includesVisitDetails ? try? store.dayAttendanceSnapshot() : nil
+        let attendanceUnavailable = includesVisitDetails && details?.attendance == nil
+        // Both blackout review and previous-note selection need the attendance ledger.
+        let pausedBookingIDs = attendanceUnavailable ? [] : Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
+        let notes = try store.calendarSessionNotes(for: visibleBookings, proposals: visibleProposals,
+                                                   includingPrevious: !attendanceUnavailable)
         let groups = includesVisitDetails ? try store.clientGroups() : []
         let historicalGroupIDs = Set(visibleBookings.compactMap { $0.group?.id }).subtracting(groups.map(\.id))
         let historicalGroups = includesVisitDetails && !historicalGroupIDs.isEmpty
@@ -108,18 +112,12 @@ struct PhoneDay: Sendable {
             let links = profile.details.references.filter { $0.target != .desktopFile }
             return links.isEmpty ? nil : (profile.client.id, links)
         })
-        let attendeePlans = includesVisitDetails ? try? store.dayAttendeePlans() : nil
-        let attendance = includesVisitDetails ? try? store.attendanceSnapshot() : nil
-        let balances: DayVisitBalances? = if includesVisitDetails, (try? store.tracksPayments()) == true,
-                                          let snapshot = try? store.balanceSnapshot() {
-            DayVisitBalances(sessions: snapshot.sessions, packages: snapshot.packages)
-        } else { nil }
         return Self(date: day.start, clients: clients, groups: groups, groupOwners: groupOwners,
-                    balances: balances, noChargeClientIDs: Set(profiles.filter { $0.details.noCharge == true }.map(\.client.id)),
+                    attendanceUnavailable: attendanceUnavailable, plansUnavailable: includesVisitDetails && details?.plans == nil,
                     clientWebLinks: clientWebLinks, entries: entries,
-                    pausedBookingIDs: pausedBookingIDs, repeatingBookingIDs: try store.repeatingBookingIDs(for: states),
+                    pausedBookingIDs: pausedBookingIDs, repeatingBookingIDs: standing.repeatingBookingIDs,
                     trainerBlocks: trainerBlocks, skippedBlackouts: skippedBlackouts, notes: notes,
-                    attendeePlans: attendeePlans, attendance: attendance,
+                    attendeePlans: details?.plans, attendance: details?.attendance,
                     birthdayCandidates: profiles.map { ClientBirthday.Candidate(client: $0.client, birthday: $0.details.birthday) })
     }
 

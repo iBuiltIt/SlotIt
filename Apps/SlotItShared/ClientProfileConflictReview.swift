@@ -345,7 +345,7 @@ struct ClientProfileConflictReview: View {
         let archive = details.archivePeriods.map(archiveText)
         let references: String = details.references.map { reference -> String in
             switch reference.target {
-            case .desktopFile: "\(reference.label) · On the Mac where it was linked"
+            case .desktopFile: "\(reference.label) · Linked file"
             case .web(let url): "\(reference.label) · \(url.absoluteString)"
             }
         }.joined(separator: "\n")

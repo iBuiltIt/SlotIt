@@ -2,6 +2,49 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
+struct PhoneSessionBalances: Sendable {
+    let packages: [GroupPackage: Int]
+    let earlierQuarterUnits: Int
+
+    init(store: PracticeStore, clientID: UUID) throws {
+        packages = try store.soloPackages(clientID: clientID).balances
+        earlierQuarterUnits = try store.sessionBalance(for: clientID).remainingQuarterUnits
+    }
+}
+
+struct PhoneAvailableSessions: View {
+    let balances: PhoneSessionBalances?
+    let loadFailed: Bool
+    let retry: () -> Void
+
+    @Environment(\.locale) private var locale
+
+    var body: some View {
+        Section("Available Sessions") {
+            if loadFailed {
+                Text(balances == nil ? "Session balances are unavailable." : "These balances may be out of date.")
+                    .foregroundStyle(.secondary)
+                Button("Try Again", action: retry)
+            }
+            if let balances {
+                let packages = phonePurchaseAvailablePackages(balances.packages)
+                ForEach(packages, id: \.self) { package in
+                    LabeledContent(phonePurchasePackageLabel(package),
+                                   value: balances.packages[package, default: 0].formatted(.number.locale(locale)))
+                }
+                if balances.earlierQuarterUnits > 0 {
+                    let earlier = Decimal(balances.earlierQuarterUnits) / 4
+                    LabeledContent("Earlier sessions", value: earlier.formatted(.number.locale(locale)))
+                } else if packages.isEmpty && !loadFailed {
+                    Text("No available sessions").foregroundStyle(.secondary)
+                }
+            } else if !loadFailed {
+                ProgressView("Loading sessions")
+            }
+        }
+    }
+}
+
 struct PhonePurchaseSection: View {
     enum Mode {
         case local(transfer: () -> Void)
@@ -20,17 +63,11 @@ struct PhonePurchaseSection: View {
     let mode: Mode
 
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.locale) private var locale
     @Environment(\.tracksPayments) private var tracksPayments
-    @State private var snapshot: Balances?
+    @State private var snapshot: PhoneSessionBalances?
     @State private var loadFailed = false
     @State private var refresh = 0
     @State private var hasBillingHistory = false
-
-    private struct Balances: Sendable {
-        let packages: [GroupPackage: Int]
-        let earlier: Int
-    }
 
     private var canBuy: Bool {
         if case .connected(let canBuy) = mode { return canBuy && client.isActive(on: today) }
@@ -56,7 +93,7 @@ struct PhonePurchaseSection: View {
     }
 
     private var purchaseHistory: some View {
-        NavigationLink("Purchase History", value: PhoneClientDestination.detail(.purchases(client, allowsEdits: mode.allowsHistoryEdits)))
+        NavigationLink("Purchase History", value: PhoneClientDestination.detail(.purchases(.client(client), allowsEdits: mode.allowsHistoryEdits)))
             .accessibilityIdentifier("open-purchase-history")
     }
 
@@ -73,27 +110,7 @@ struct PhonePurchaseSection: View {
                     .accessibilityIdentifier("transfer-sessions")
             }
         }
-        Section("Available Sessions") {
-            if loadFailed {
-                Text(snapshot == nil ? "Session balances are unavailable." : "These balances may be out of date.")
-                    .foregroundStyle(.secondary)
-                Button("Try Again") { refresh += 1 }
-            }
-            if let snapshot {
-                let packages = phonePurchaseAvailablePackages(snapshot.packages)
-                ForEach(packages, id: \.self) { package in
-                    LabeledContent(phonePurchasePackageLabel(package), value: snapshot.packages[package, default: 0].formatted(.number.locale(locale)))
-                }
-                if snapshot.earlier > 0 {
-                    let earlier = Decimal(snapshot.earlier) / 4
-                    LabeledContent("Earlier sessions", value: earlier.formatted(.number.locale(locale)))
-                } else if packages.isEmpty && !loadFailed {
-                    Text("No available sessions").foregroundStyle(.secondary)
-                }
-            } else if !loadFailed {
-                ProgressView("Loading sessions")
-            }
-        }
+        PhoneAvailableSessions(balances: snapshot, loadFailed: loadFailed) { refresh += 1 }
     }
 
     private var today: String { AppointmentTime.dayKey(practice.now, in: practice.calendar) }
@@ -108,8 +125,7 @@ struct PhonePurchaseSection: View {
                 return
             }
             let balances = try await practice.reader.read { store in
-                Balances(packages: try store.soloPackages(clientID: clientID).balances,
-                         earlier: try store.sessionBalance(for: clientID).remainingQuarterUnits)
+                try PhoneSessionBalances(store: store, clientID: clientID)
             }
             guard !Task.isCancelled, request == refresh else { return }
             snapshot = balances
@@ -121,9 +137,33 @@ struct PhonePurchaseSection: View {
     }
 }
 
+enum PhonePurchaseOwner: Sendable {
+    case client(Client)
+    case group(ClientGroup)
+
+    var id: UUID {
+        switch self {
+        case .client(let client): client.id
+        case .group(let group): group.id
+        }
+    }
+
+    var name: String {
+        switch self {
+        case .client(let client): client.name
+        case .group(let group): group.roster.name
+        }
+    }
+
+    var isGroup: Bool {
+        if case .group = self { return true }
+        return false
+    }
+}
+
 struct PhonePurchaseHistory: View {
     let practice: PhonePractice
-    let client: Client
+    let owner: PhonePurchaseOwner
     let dataRevision: Int
     let allowsEdits: Bool
     let didChange: () -> Void
@@ -154,7 +194,7 @@ struct PhonePurchaseHistory: View {
                     ForEach(items) { item in
                         if let receipt = item.receipt, case .transaction(let id) = item.id {
                             let destination = PhoneClientDestination.detail(
-                                .purchase(id, receipt, needsReview: item.needsReview, buyerName: client.name, allowsEdits: allowsEdits)
+                                .purchase(id, receipt, needsReview: item.needsReview, owner: owner, allowsEdits: allowsEdits)
                             )
                             NavigationLink(value: destination) {
                                 row(item)
@@ -179,13 +219,13 @@ struct PhonePurchaseHistory: View {
                         }
                     }
                 } header: {
-                    Text(client.name)
+                    Text(owner.name)
                 }
             } else if !loadFailed {
                 ProgressView("Loading purchase history")
             }
         }
-        .navigationTitle("Purchases")
+        .navigationTitle(owner.isGroup ? "Group Purchase History" : "Purchases")
         .phoneWorkspaceMenu()
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await load() }
@@ -260,17 +300,20 @@ struct PhonePurchaseHistory: View {
     }
 
     private func load() async {
-        let clientID = client.id
+        let account = owner
         let request = refresh
         let includesRefundReview = allowsEdits
         do {
             let (entries, conflicts) = try await practice.reader.read { store in
-                let entries = try store.sessionLog(for: clientID, includingCharges: true)
+                if case .group(let group) = account {
+                    return (try store.groupFinances(groupID: group.id).purchases, Set<UUID>())
+                }
+                let entries = try store.sessionLog(for: account.id, includingCharges: true)
                 let conflicts = includesRefundReview ? refundConflictReceiptIDs(in: entries, store: store) : []
                 return (entries, conflicts)
             }
             guard !Task.isCancelled, request == refresh else { return }
-            items = entries.compactMap { PurchaseHistoryItem($0, clientID: clientID) }
+            items = entries.compactMap { PurchaseHistoryItem($0, clientID: account.id) }
             refundConflictIDs = conflicts
             loadedRefresh = request
             loadFailed = false
@@ -363,7 +406,7 @@ struct PhonePurchaseDetails: View {
     let purchaseID: UUID
     let initial: GroupPackagePurchase
     let needsReview: Bool
-    let buyerName: String
+    let owner: PhonePurchaseOwner
     let allowsEdits: Bool
     let dataRevision: Int
     let onEdit: (PhonePurchaseEditReceipt) -> Void
@@ -407,7 +450,7 @@ struct PhonePurchaseDetails: View {
                         Label("Purchase needs review", systemImage: "exclamationmark.circle")
                     }
                 } header: {
-                    Text(buyerName)
+                    Text(owner.name)
                 }
                 PhonePurchaseTotals(quote: purchase, currency: purchase.currency,
                                     taxRate: purchase.taxBasisPoints, taxIncluded: purchase.taxIncludedInPrice)
@@ -419,8 +462,10 @@ struct PhonePurchaseDetails: View {
                             Button("Edit Purchase…") { edit = revision }
                                 .disabled(pricingUnavailable)
                                 .accessibilityIdentifier("edit-purchase")
-                            Button("Delete Purchase…", role: .destructive) { deletion = revision }
-                                .accessibilityIdentifier("delete-purchase")
+                            if !owner.isGroup {
+                                Button("Delete Purchase…", role: .destructive) { deletion = revision }
+                                    .accessibilityIdentifier("delete-purchase")
+                            }
                             if pricingUnavailable {
                                 Text("Review Pricing Settings before editing this purchase.").foregroundStyle(.secondary)
                                 Button("Try Again") { refresh += 1 }
@@ -496,7 +541,7 @@ struct PhonePurchaseDetails: View {
             guard !Task.isCancelled, request == refresh else { return }
             if let purchase = version.purchase {
                 revision = PhonePurchaseRevisionRequest(id: id, version: version, purchase: purchase,
-                                                       pricing: pricing ?? SessionPricing(), buyerName: buyerName)
+                                                       pricing: pricing ?? SessionPricing(), buyerName: owner.name)
             } else {
                 revision = nil
             }
@@ -537,8 +582,7 @@ func phonePurchaseAvailablePackages(_ balances: [GroupPackage: Int]) -> [GroupPa
 
 func phonePurchasePackageLabel(_ package: GroupPackage, previousPeople: Int? = nil) -> String {
     if let previousPeople { return "\(package.duration) min · \(previousPeople) to \(package.people) people" }
-    let count = package.people == 1 ? "1 person" : "\(package.people) people"
-    return "\(package.duration) min · \(count)"
+    return package.label
 }
 
 func phonePurchaseDateLabel(_ civilDate: String, calendar: Calendar, locale: Locale) -> String {

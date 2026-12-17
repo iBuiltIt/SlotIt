@@ -42,12 +42,25 @@ import Testing
         #expect(savedLoser.decision?.kind == .attended && savedLoser.decision?.packagePayment == .needsPayment)
         #expect(try store.soloPackageBalances()[first.clientID]?[GroupPackage(duration: 60, people: 1)] == 0)
         let released = try #require(try store.appointments().first { $0.id == loser.id })
-        #expect(try !store.reviewVisitPayment(for: released).isEmpty)
+        let line = try #require(try store.reviewVisitPayment(for: released).first)
+        #expect(line.status == .needsPayment && line.paymentOnHold && !line.canRecordPurchase)
+        let offer = try store.packagePurchaseOffer(for: line.account)
+        let quote = try #require(offer.quote(line.required, sessions: 1, date: released.time.civilDate))
+        let before = try store.ledgerHistory()
+        #expect(throws: VisitDropInPaymentError.reviewChanged) {
+            try store.recordPackagePurchase(quote, for: line.account, forVisit: line)
+        }
+        #expect(try store.ledgerHistory() == before)
         #expect(try store.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true,
                                                        includesSoloAttendanceChoices: true).isEmpty)
         #expect(throws: PracticeSyncError.wrongAccount) {
             try PracticePrepaidReviewVerification.open(at: url, workspaceID: id, now: Self.clock)
         }
+        // A separately recorded purchase stays available without offering a blocked application.
+        try store.recordPackagePurchase(quote, for: line.account)
+        let updated = try #require(try store.reviewVisitPayment(for: released).first)
+        #expect(updated.paymentOnHold && updated.settlement == nil && !updated.canRecordPurchase)
+        #expect(try store.soloPackageBalances()[first.clientID]?[line.required] == 1)
     }
 
     @Test func standardWorkspaceStillOffersTheExistingTransferReview() throws {

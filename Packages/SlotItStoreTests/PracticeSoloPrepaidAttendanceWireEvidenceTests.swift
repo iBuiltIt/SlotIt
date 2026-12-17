@@ -63,7 +63,7 @@ import Testing
             try connected.correctAttendance(appointmentID: example.visit.id, expectedHeads: [paidID],
                                             replacement: nil, note: "Fake connected clear")
         }
-        #expect(try connected.attendanceCorrectionMenus(for: [example.visit.id])[example.visit.id, default: []].isEmpty)
+        #expect(try connected.previewAttendanceCorrections(for: example.visit, replacements: [nil]).isEmpty)
         #expect(try connected.captureInitialSyncSource().baseline == original.baseline)
     }
 

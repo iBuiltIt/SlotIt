@@ -47,7 +47,7 @@ struct PhonePracticeSettings: View {
                 case .pricing:
                     PhonePricingSettingsView(practice: practice, onEdit: history.record, didSave: didChange)
                 case .backup:
-                    PhoneBackupView(practice: practice, onRestored: didRestore)
+                    PhoneBackupView(practice: practice, destination: .local(didRestore))
                 case .cloud:
                     cloudSetup?()
                 case .help:

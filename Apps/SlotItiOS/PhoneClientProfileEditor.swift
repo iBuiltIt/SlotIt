@@ -1,6 +1,7 @@
 import SlotItDomain
 import SlotItStore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PhoneProfileEditReceipt: Sendable {
     let title: String
@@ -25,6 +26,8 @@ struct PhoneClientProfileEditor: View {
     @State private var confirmingReload = false
     @State private var showingSaveFailure = false
     @State private var draftWriteFailed = false
+    @State private var addingFile = false
+    @State private var fileFailed = false
 
     init(practice: PhonePractice, profile: ClientProfile?, pricing: SessionPricing?,
          didSave: @escaping (ClientProfile, PhoneProfileEditReceipt?) -> Void) {
@@ -111,13 +114,7 @@ struct PhoneClientProfileEditor: View {
                     TextField("Notes", text: text($draft.details.notes), axis: .vertical)
                         .lineLimit(3...8)
                 }
-                if !draft.macFiles.isEmpty {
-                    Section("Files") {
-                        ForEach(draft.macFiles) { reference in
-                            LabeledContent(reference.label, value: "On your Mac")
-                        }
-                    }
-                }
+                fileSection
                 Section("Web Links") {
                     ForEach($draft.webLinks) { $link in
                         VStack(alignment: .leading, spacing: 8) {
@@ -157,6 +154,18 @@ struct PhoneClientProfileEditor: View {
             }
         }
         .onChange(of: draft) { keepDraft() }
+        .fileImporter(isPresented: $addingFile, allowedContentTypes: [.data]) { result in
+            do {
+                draft.addFile(try PhoneClientFile(picking: result.get()))
+            } catch {
+                fileFailed = true
+            }
+        }
+        .alert("Couldn’t link the file", isPresented: $fileFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check that you can open it in Files, then try again.")
+        }
         .task {
             guard let original = draft.profile else { return }
             if let latest = try? await practice.reader.read({ try $0.clientProfile(id: original.id) }),
@@ -186,6 +195,32 @@ struct PhoneClientProfileEditor: View {
     }
 
     private var hasChanges: Bool { draft != baseline }
+
+    private var fileSection: some View {
+        Section {
+            ForEach(draft.files) { file in
+                VStack(alignment: .leading, spacing: 8) {
+                    TextField("File label", text: Binding(
+                        get: { file.label },
+                        set: { draft.renameFile(file.id, to: $0) }
+                    ))
+                    .accessibilityLabel("File label")
+                    .autocorrectionDisabled()
+                    if file.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Text("Enter a label for this file.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Button("Remove Link", role: .destructive) { draft.removeFile(file.id) }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove link to \(file.label)")
+                }
+            }
+            Button("Add File…", systemImage: "doc.badge.plus") { addingFile = true }
+        } header: {
+            Text("Files")
+        } footer: {
+            Text("Choose the file on each device. Labels sync across devices. Removing a link removes it everywhere and keeps the file.")
+        }
+    }
 
     private var birthdayCalendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -278,13 +313,14 @@ struct PhoneClientProfileEditor: View {
             let receipt: PhoneProfileEditReceipt?
             if let profile = draft.profile {
                 let edit = try practice.store.editClientProfile(clientID: profile.id,
-                    expectedRevisionID: profile.revisionID, name: draft.name, details: details, fileLocations: [:],
+                    expectedRevisionID: profile.revisionID, name: draft.name, details: details, fileLocations: draft.fileLocations,
                     completingDraft: draftID)
                 saved = edit.after.profile
                 receipt = edit.before == edit.after ? nil :
                     PhoneProfileEditReceipt(title: "Edit Profile", before: edit.before, after: edit.after)
             } else {
-                saved = try practice.store.addClientProfile(name: draft.name, details: details, completingDraft: draftID)
+                saved = try practice.store.addClientProfile(name: draft.name, details: details,
+                    fileLocations: draft.fileLocations, completingDraft: draftID)
                 receipt = nil
             }
             baseline = draft
@@ -391,6 +427,8 @@ struct PhoneClientProfileDraft: Codable, Equatable {
     var details: ClientDetails
     var address: ClientAddress
     var webLinks: [WebLink]
+    // Only the local recovery draft carries pending Files permissions.
+    private var addedFiles: [UUID: PhoneClientFile]?
 
     init(_ profile: ClientProfile?) {
         self.profile = profile.map { SavedProfile(id: $0.client.id, name: $0.client.name, revisionID: $0.revisionID) }
@@ -408,7 +446,10 @@ struct PhoneClientProfileDraft: Codable, Equatable {
         }
     }
 
-    var canSave: Bool { !firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    var canSave: Bool {
+        !firstName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            files.allSatisfy { !$0.label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    }
 
     var name: String {
         if firstName == originalFirstName, lastName == originalLastName, let profile { return profile.name }
@@ -416,7 +457,26 @@ struct PhoneClientProfileDraft: Codable, Equatable {
             .filter { !$0.isEmpty }.joined(separator: " ")
     }
 
-    var macFiles: [ClientReference] { details.references.filter { $0.target == .desktopFile } }
+    var files: [ClientReference] { details.references.filter { $0.target == .desktopFile } }
+    var fileLocations: [UUID: ClientFileLocation] { addedFiles?.mapValues(\.location) ?? [:] }
+
+    mutating func addFile(_ file: PhoneClientFile) {
+        let reference = ClientReference(label: file.url.lastPathComponent, target: .desktopFile)
+        details.references.append(reference)
+        if addedFiles == nil { addedFiles = [:] }
+        addedFiles?[reference.id] = file
+    }
+
+    mutating func renameFile(_ id: UUID, to label: String) {
+        guard let index = details.references.firstIndex(where: { $0.id == id }) else { return }
+        details.references[index] = ClientReference(id: id, label: label, target: .desktopFile)
+    }
+
+    mutating func removeFile(_ id: UUID) {
+        details.references.removeAll { $0.id == id }
+        addedFiles?[id] = nil
+        if addedFiles?.isEmpty == true { addedFiles = nil }
+    }
 
     func savedDetails() throws -> ClientDetails {
         var saved = details

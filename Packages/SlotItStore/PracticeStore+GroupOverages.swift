@@ -40,17 +40,7 @@ public struct GroupOveragePreview: Equatable, Sendable {
 
 extension PracticeStore {
     public func groupOverageSummary(groupID: UUID) throws -> (openCount: Int, history: [GroupOverageAdjustment]) {
-        try db.read { db in
-            let snapshot = try ledgerSnapshot(db)
-            let history = snapshot.groupAttendance.settledOverageResolutions.values.flatMap { ids in
-                ids.compactMap { id -> GroupOverageAdjustment? in
-                    guard case .groupAttendance(let visit) = snapshot.byID[id]?.fact, visit.roster.id == groupID
-                    else { return nil }
-                    return snapshot.overageAdjustment(id)
-                }
-            }.sorted { ($0.recordedAt, $0.visitTime.start, $0.id.uuidString) > ($1.recordedAt, $1.visitTime.start, $1.id.uuidString) }
-            return (snapshot.openOverages(for: .group(groupID)).count, history)
-        }
+        try db.read { try ledgerSnapshot($0).groupOverageSummary(groupID: groupID) }
     }
 
     public func previewGroupOverages(groupID: UUID, resolution: GroupOverageResolution,
@@ -186,6 +176,17 @@ extension PracticeStore {
 }
 
 extension LedgerSnapshot {
+    func groupOverageSummary(groupID: UUID) -> (openCount: Int, history: [GroupOverageAdjustment]) {
+        let history = groupAttendance.settledOverageResolutions.values.flatMap { ids in
+            ids.compactMap { id -> GroupOverageAdjustment? in
+                guard case .groupAttendance(let visit) = byID[id]?.fact, visit.roster.id == groupID
+                else { return nil }
+                return overageAdjustment(id)
+            }
+        }.sorted { ($0.recordedAt, $0.visitTime.start, $0.id.uuidString) > ($1.recordedAt, $1.visitTime.start, $1.id.uuidString) }
+        return (openOverages(for: .group(groupID)).count, history)
+    }
+
     func overageAdjustment(_ id: UUID) -> GroupOverageAdjustment? {
         guard let entry = byID[id], case .groupAttendance(let visit) = entry.fact,
               let resolution = visit.overageResolution,

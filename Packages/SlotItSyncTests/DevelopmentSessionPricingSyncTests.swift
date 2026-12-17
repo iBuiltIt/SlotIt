@@ -2013,6 +2013,17 @@ import Testing
         try await checkFurtherDiscountEdit(on: recovered, before: chosenID, current: chosen.settings)
     }
 
+    @Test func pricingSavedBeforeConnectionArrivesInTheInitialPractice() async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let initial = try fixture.first.store.sessionPricing()
+        let revisionID = try #require(initial.revisionID)
+        #expect(initial.settings.plans == [fixture.originalPlan])
+        let joined = try fixture.second.store.sessionPricing()
+        #expect(joined.revisionID == revisionID)
+        #expect(joined.settings == initial.settings)
+        try await fixture.checkCaughtUp()
+    }
+
     @Test(arguments: [false, true])
     func ordinaryPricingSaveUndoAndRedoDeliverAfterPendingRecovery(authorOnSecondPeer: Bool) async throws {
         let fixture = try await DevelopmentProfileCloudFixture()

@@ -36,29 +36,55 @@ public struct VisitPaymentLine: Identifiable, Sendable {
     public var upgrade: VisitSessionUpgrade? = nil
     public var noChargeGuests = 0
     public var id: ID { ID(account: account, isHost: isHost) }
+    public internal(set) var paymentOnHold = false
+    public var canRecordPurchase: Bool {
+        (status == .needsPayment || status == .overage) && !paymentOnHold && !requiresPayer &&
+            settlement == nil && dropInPayment == nil
+    }
+
+    struct Revision: Equatable, Sendable {
+        let appointment: Appointment
+        let bookingHeads: Set<UUID>
+        let attendanceHeads: Set<UUID>
+    }
+    var revision: Revision?
+
+    public func matchesReview(_ other: VisitPaymentLine) -> Bool {
+        id == other.id && status == other.status && required == other.required && revision == other.revision
+    }
 }
 
 extension PracticeStore {
     public func reviewVisitPayment(for appointment: Appointment) throws -> [VisitPaymentLine] {
-        try db.read { db in
-            let bookings = try bookingStates(in: db)
-            guard let booking = bookings.first(where: { $0.id == appointment.id }),
-                  booking.canEdit, booking.overlappingBookingIDs.isEmpty
-            else { throw AttendanceError.appointmentNotEligible }
-            guard booking.time == appointment.time, booking.clientID == appointment.client.id,
-                  booking.group == appointment.group else { throw AttendanceError.outcomeChanged }
-            let snapshot = try ledgerSnapshot(db)
-            if let review = snapshot.groupAttendance.reviews[appointment.id], review.blocksBookingEdit {
-                guard !review.needsReview, let decision = review.decision else { throw AttendanceError.outcomeNeedsReview }
-                let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, bookings: bookings, in: db)
-                return try sharedPaymentLines(decision, in: session, snapshot: snapshot, bookings: bookings, db: db)
-            }
-            return try soloPaymentLines(for: appointment, booking: booking, snapshot: snapshot)
+        try db.read { try reviewVisitPayment(for: appointment, snapshot: ledgerSnapshot($0), in: $0) }
+    }
+
+    func reviewVisitPayment(for appointment: Appointment, snapshot: LedgerSnapshot, in db: Database) throws -> [VisitPaymentLine] {
+        let bookings = try bookingStates(in: db)
+        guard let booking = bookings.first(where: { $0.id == appointment.id }),
+              booking.canEdit, booking.overlappingBookingIDs.isEmpty
+        else { throw AttendanceError.appointmentNotEligible }
+        guard booking.time == appointment.time, booking.clientID == appointment.client.id,
+              booking.group == appointment.group else { throw AttendanceError.outcomeChanged }
+        var lines: [VisitPaymentLine]
+        let heads: Set<UUID>
+        if let review = snapshot.groupAttendance.reviews[appointment.id], review.blocksBookingEdit {
+            guard !review.needsReview, let decision = review.decision else { throw AttendanceError.outcomeNeedsReview }
+            let session = try groupAttendanceSession(for: appointment, snapshot: snapshot, bookings: bookings, in: db)
+            lines = try sharedPaymentLines(decision, in: session, snapshot: snapshot, bookings: bookings, db: db)
+            heads = review.headIDs
+        } else {
+            lines = try soloPaymentLines(for: appointment, booking: booking, snapshot: snapshot, in: db)
+            heads = snapshot.outcomes[appointment.id]?.headIDs ?? []
         }
+        for index in lines.indices {
+            lines[index].revision = .init(appointment: appointment, bookingHeads: booking.headIDs, attendanceHeads: heads)
+        }
+        return lines
     }
 
     private func soloPaymentLines(for appointment: Appointment, booking: BookingState,
-                                  snapshot: LedgerSnapshot) throws -> [VisitPaymentLine] {
+                                  snapshot: LedgerSnapshot, in db: Database) throws -> [VisitPaymentLine] {
         guard let review = snapshot.outcomes[booking.id], let decision = review.decision,
               let payment = decision.packagePayment else { return [] }
         guard !review.needsResolution, !snapshot.hasPendingOutcome(booking.id), decision.kind == .attended,
@@ -67,7 +93,10 @@ extension PracticeStore {
         let required = GroupPackage(duration: decision.scheduled.duration, people: headcount)
         let settlement: VisitPaymentLine.Settlement?
         let available: GroupPackage?
-        if payment == .needsPayment {
+        let held = try payment == .needsPayment && PracticeSoloAttendanceConflictSync.holdsOrdinaryCorrection(
+            for: booking.id, heads: review.headIDs, in: db)
+        if payment == .needsPayment && !held {
+            try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db)
             let input = AttendanceInput(decision.kind, actual: decision.actual,
                                         reportedCancellation: decision.reportedCancellation,
                                         chargeMissedVisit: decision.chargedMissedVisit)
@@ -85,7 +114,7 @@ extension PracticeStore {
         return [.init(account: .personal(booking.clientID), name: appointment.client.name, isHost: true,
                       required: required, status: payment == .needsPayment ? .needsPayment : .covered,
                       used: paymentPackage(payment.purchaseID, snapshot: snapshot), available: available,
-                      availableOwnerName: nil, settlement: settlement, waiver: nil)]
+                      availableOwnerName: nil, settlement: settlement, waiver: nil, paymentOnHold: held)]
     }
 
     private func sharedPaymentLines(_ decision: GroupAttendanceDecision, in session: GroupAttendanceSession,

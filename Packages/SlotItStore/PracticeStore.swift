@@ -26,6 +26,15 @@ public struct ClientProfileSnapshot: Equatable, Sendable {
     }
 }
 
+public struct StandingCalendar: Sendable {
+    /// A missing clock time stays unblocked so the calendar can offer a new time.
+    public let unblocked: [StandingVisit]
+    public let blocked: [StandingVisit]
+    public let trainerBlocks: [TrainerBlock]
+    public let bookingStates: [BookingState]
+    public let repeatingBookingIDs: Set<UUID>
+}
+
 public enum PracticeOpenError: Error {
     case newerPractice
 }
@@ -785,6 +794,20 @@ public final class PracticeStore {
     public func standingVisitsNeedingNewTime(on day: Date) throws -> [StandingVisit] {
         try readStandingSchedule { schedule, absences in
             schedule.visitsNeedingNewTime(on: day, during: absences)
+        }
+    }
+
+    /// Project all requested start dates and their blackouts from one schedule snapshot.
+    public func standingCalendar(on days: [Date]) throws -> StandingCalendar {
+        try db.read { db in
+            let slots = try standingSlots(in: db)
+            let states = try bookingStates(in: db)
+            let schedule = try standingSchedule(slots: slots, states: states, in: db)
+            let records = try ClientScheduleRecords(in: db, zone: timeZone)
+            let visits = schedule.calendarVisits(on: days, during: records.absences.values.map(\.absence))
+            return StandingCalendar(unblocked: visits.unblocked, blocked: visits.blocked,
+                                    trainerBlocks: schedule.trainerBlocks, bookingStates: states,
+                                    repeatingBookingIDs: Self.repeatingBookingIDs(for: states, slots: slots, at: now()))
         }
     }
 

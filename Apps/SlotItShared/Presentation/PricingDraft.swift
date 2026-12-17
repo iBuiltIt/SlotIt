@@ -1,7 +1,7 @@
 import Foundation
 import SlotItDomain
 
-struct PhonePricingDraft: Equatable {
+struct PricingDraft: Equatable {
     struct Rate: Hashable, Comparable {
         let minutes: Int
         let people: Int
@@ -29,11 +29,12 @@ struct PhonePricingDraft: Equatable {
     }
 
     struct Band: Equatable, Identifiable {
-        let id = UUID()
+        var id = UUID()
         var maximum: String?
         var percentage: String
     }
 
+    private let locale: Locale
     var durations: [Int] = []
     var capacityText = "1"
     var plans: [Plan] = []
@@ -44,22 +45,25 @@ struct PhonePricingDraft: Equatable {
     var discounts = [Band(percentage: "0")]
 
     var capacity: Int? {
-        guard let value = PhonePricingNumber.whole(capacityText), value > 0 else { return nil }
+        guard let value = PricingNumber.whole(capacityText), SessionPricing.editableCapacity.contains(value)
+        else { return nil }
         return value
     }
 
-    var ratesAboveCapacity: Bool {
-        guard let capacity else { return false }
-        return plans.contains { plan in
+    var capacityNotice: String? {
+        guard let capacity else { return message(.invalidCapacity) }
+        let removesRates = plans.contains { plan in
             plan.rates.contains { rate, text in
                 rate.people > capacity && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }
         }
+        guard removesRates else { return nil }
+        let size = capacity == 1 ? "1 person" : "\(capacity) people"
+        return "Saving will remove prices for more than \(size)."
     }
 
-    init() {}
-
-    init(_ settings: SessionPricing, locale: Locale) {
+    init(_ settings: SessionPricing = SessionPricing(), locale: Locale = .current) {
+        self.locale = locale
         durations = settings.durations
         capacityText = String(settings.maximumPeople)
         currency = settings.currency
@@ -77,6 +81,25 @@ struct PhonePricingDraft: Equatable {
         discounts = settings.discounts.map {
             Band(maximum: $0.maximumSessions.map(String.init), percentage: Self.percentage($0.basisPoints, locale: locale))
         }
+    }
+
+    mutating func keepSavedValues(_ settings: SessionPricing) {
+        // Keep discount row identities so saving doesn't move keyboard focus.
+        var saved = PricingDraft(settings, locale: locale)
+        for index in saved.discounts.indices where discounts.indices.contains(index) {
+            saved.discounts[index].id = discounts[index].id
+        }
+        self = saved
+    }
+
+    static let durationNotice = "Enter a duration from 1 to 1,440 minutes that you haven’t added yet."
+
+    mutating func addDuration(_ text: String) -> Bool {
+        guard let minutes = PricingNumber.whole(text), (1...1440).contains(minutes), !durations.contains(minutes)
+        else { return false }
+        durations.append(minutes)
+        durations.sort()
+        return true
     }
 
     mutating func removeDuration(_ duration: Int) {
@@ -113,21 +136,21 @@ struct PhonePricingDraft: Equatable {
     func firstQuantity(in id: UUID) -> Int? {
         guard let index = discounts.firstIndex(where: { $0.id == id }) else { return nil }
         if index == 0 { return 0 }
-        guard let previous = discounts[index - 1].maximum.flatMap(PhonePricingNumber.whole),
+        guard let previous = discounts[index - 1].maximum.flatMap(PricingNumber.whole),
               previous < Int.max else { return nil }
         return previous + 1
     }
 
-    func settings(locale: Locale) throws -> SessionPricing {
+    func settings() throws -> SessionPricing {
         guard let capacity else { throw SessionPricingError.invalidCapacity }
-        guard let tax = PhonePricingNumber.decimal(taxRate, places: 2, locale: locale)
+        guard let tax = PricingNumber.decimal(taxRate, places: 2, locale: locale)
         else { throw SessionPricingError.invalidTaxRate }
         let plans = try plans.map { plan in
             let ordered = plan.rates.sorted { $0.key < $1.key }
             let rates = try ordered.compactMap { rate, text -> SessionPricing.Price? in
                 guard rate.people <= capacity, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-                guard let amount = PhonePricingNumber.decimal(text, places: currency.fractionDigits,
-                                                              locale: locale, allowsExtraZeros: true)
+                guard let amount = PricingNumber.decimal(text, places: currency.fractionDigits,
+                                                        locale: locale, allowsExtraZeros: true)
                 else { throw SessionPricingError.invalidPrice }
                 return SessionPricing.Price(duration: rate.minutes, people: rate.people, cents: amount)
             }
@@ -135,9 +158,9 @@ struct PhonePricingDraft: Equatable {
                                        prices: rates)
         }
         let discounts = try discounts.map { band in
-            let maximum = band.maximum.flatMap(PhonePricingNumber.whole)
+            let maximum = band.maximum.flatMap(PricingNumber.whole)
             guard band.maximum == nil || maximum != nil,
-                  let discount = PhonePricingNumber.decimal(band.percentage, places: 2, locale: locale)
+                  let discount = PricingNumber.decimal(band.percentage, places: 2, locale: locale)
             else { throw SessionPricingError.invalidDiscountBands }
             return SessionPricing.DiscountBand(maximumSessions: maximum, basisPoints: discount)
         }
@@ -151,9 +174,33 @@ struct PhonePricingDraft: Equatable {
     private static func percentage(_ basisPoints: Int, locale: Locale) -> String {
         (Decimal(basisPoints) / 100).formatted(.number.grouping(.never).precision(.fractionLength(0...2)).locale(locale))
     }
+
+    func message(_ problem: SessionPricingError) -> String {
+        switch problem {
+        case .invalidDuration: "Enter a session length from 1 to 1,440 minutes."
+        case .invalidCapacity: "Enter a whole number from 1 to \(SessionPricing.editableCapacity.upperBound)."
+        case .invalidPlan: "Give each pricing plan a different name."
+        case .invalidDefaultPlan: "Choose an available default price plan."
+        case .invalidPrice:
+            "Enter prices from 0 to 10,000,000 \(currency.code) \(pricePrecision)."
+        case .invalidTaxRate: "Enter a tax rate from 0% to 100%, with up to two decimal places."
+        case .invalidDiscountBands:
+            "Enter increasing whole-number limits and discounts from 0% to 100%, with up to two decimal places."
+        case .invalidCurrency: "Choose an available currency."
+        case .settingsChanged: "Reload saved pricing to continue."
+        }
+    }
+
+    private var pricePrecision: String {
+        switch currency.fractionDigits {
+        case 0: "as whole amounts"
+        case 1: "with up to 1 decimal place"
+        default: "with up to \(currency.fractionDigits) decimal places"
+        }
+    }
 }
 
-enum PhonePricingNumber {
+enum PricingNumber {
     static func whole(_ text: String) -> Int? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return digits(trimmed).flatMap { Int($0) }

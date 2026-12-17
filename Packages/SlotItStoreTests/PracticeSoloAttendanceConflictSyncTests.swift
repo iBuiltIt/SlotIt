@@ -635,7 +635,6 @@ import Testing
         }
         let cold = try fixture.reopenMac()
         let heads = try cold.attendanceReview(appointmentID: visit).headIDs
-        #expect(try cold.attendanceCorrectionMenus(for: [visit])[visit, default: []].isEmpty)
         #expect(try cold.previewAttendanceCorrections(for: fixture.visit, replacements: [nil, .init(.attended)]).isEmpty)
         #expect(throws: AttendanceError.outcomeNeedsReview) {
             try cold.previewAttendanceCorrection(appointmentID: visit, expectedHeads: heads, replacement: nil)

@@ -19,7 +19,7 @@ struct PricingSettingsView: View {
     @State private var needsReload = false
     @State private var showingHours = false
 
-    private var canSave: Bool { practice?.tracksPayments != false && saved != nil && draft != saved && !needsReload }
+    private var canSave: Bool { practice?.tracksPayments != false && saved != nil && draft != saved && draft.capacity != nil && !needsReload }
     private var hasChanges: Bool { saved != nil && (draft != saved || !newDuration.isEmpty) }
 
     var body: some View {
@@ -113,7 +113,7 @@ struct PricingSettingsView: View {
     @ViewBuilder
     private var iCloudSettings: some View {
         #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
-        if let sync { MacSyncSettings(sync: sync, practice: practice) }
+        if let sync { MacSyncSettings(sync: sync) }
         #endif
     }
 
@@ -132,7 +132,7 @@ struct PricingSettingsView: View {
                         sessionSetup.frame(maxWidth: .infinity)
                         planSetup.frame(maxWidth: .infinity)
                     }
-                    prices
+                    if draft.capacity != nil { prices }
                     tax
                     discounts
                 }
@@ -174,9 +174,12 @@ struct PricingSettingsView: View {
                 HStack {
                     Text("Maximum people per session")
                     Spacer()
-                    TextField("Maximum people per session", text: $draft.maximumPeople)
+                    TextField("Maximum people per session", text: $draft.capacityText)
                         .labelsHidden()
                         .frame(width: 55)
+                }
+                if let notice = draft.capacityNotice {
+                    Text(notice).foregroundStyle(.secondary)
                 }
                 Divider()
                 ForEach(draft.durations, id: \.self) { minutes in
@@ -214,26 +217,22 @@ struct PricingSettingsView: View {
                             .labelsHidden()
                         Button {
                             let id = plan.id
-                            draft.plans.removeAll { $0.id == id }
+                            draft.removePlan(id)
                             if selectedPlan == id { selectedPlan = draft.plans.first?.id }
-                            if draft.defaultPlanID == id { draft.defaultPlanID = draft.plans.first?.id }
                         } label: {
                             Image(systemName: "minus.circle")
                         }
                         .buttonStyle(.borderless)
-                        .accessibilityLabel("Remove plan \(plan.displayName)")
-                        .help("Remove plan \(plan.displayName)")
+                        .accessibilityLabel("Remove plan \(plan.title)")
+                        .help("Remove plan \(plan.title)")
                     }
                 }
                 Button("Add Plan") {
-                    let plan = PricingDraft.Plan()
-                    draft.plans.append(plan)
-                    if draft.defaultPlanID == nil { draft.defaultPlanID = plan.id }
-                    selectedPlan = plan.id
+                    selectedPlan = draft.addPlan()
                 }
                 if !draft.plans.isEmpty {
                     Picker("Default price plan", selection: $draft.defaultPlanID) {
-                        ForEach(draft.plans) { Text($0.displayName).tag(Optional($0.id)) }
+                        ForEach(draft.plans) { Text($0.title).tag(Optional($0.id)) }
                     }
                     .help("New clients start with this plan.")
                 }
@@ -250,7 +249,7 @@ struct PricingSettingsView: View {
                    !draft.durations.isEmpty, let maximum = draft.capacity {
                     Picker("Plan", selection: $selectedPlan) {
                         ForEach(draft.plans) { option in
-                            Text(option.displayName).tag(Optional(option.id))
+                            Text(option.title).tag(Optional(option.id))
                         }
                     }
                     .fixedSize()
@@ -275,7 +274,7 @@ struct PricingSettingsView: View {
                                             .frame(height: 20)
                                         ForEach(draft.durations, id: \.self) { minutes in
                                             TextField("", text: priceBinding(planID: plan.id, minutes: minutes, people: people))
-                                                .accessibilityLabel("\(plan.displayName), \(minutes) minutes, \(headcount)")
+                                                .accessibilityLabel("\(plan.title), \(minutes) minutes, \(headcount)")
                                                 .multilineTextAlignment(.trailing)
                                                 .frame(height: 26)
                                         }
@@ -287,14 +286,8 @@ struct PricingSettingsView: View {
                         }
                         .id(plan.id)
                     }
-                    if draft.plans.contains(where: { plan in
-                        plan.prices.contains { $0.key.people > maximum && !$0.value.isEmpty }
-                    }) {
-                        Text("Saving will remove prices above \(maximum) people.")
-                            .foregroundStyle(.secondary)
-                    }
                 } else {
-                    Text("Add a duration and a plan, and enter the maximum people per session to set prices.")
+                    Text("Add a duration and a plan to set prices.")
                         .foregroundStyle(.secondary)
                 }
             }
@@ -308,13 +301,13 @@ struct PricingSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Text("Tax rate (%)")
-                    TextField("Tax rate (%)", text: $draft.taxPercentage)
+                    TextField("Tax rate (%)", text: $draft.taxRate)
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
                         .frame(width: 72)
                     Spacer()
                 }
-                Toggle("Included in price", isOn: $draft.taxIncludedInPrice)
+                Toggle("Included in price", isOn: $draft.taxIncluded)
                     .toggleStyle(.checkbox)
             }
             .padding(4)
@@ -333,7 +326,7 @@ struct PricingSettingsView: View {
                     }
                     .fontWeight(.medium)
                     ForEach($draft.discounts) { $band in
-                        let first = draft.firstQuantity(for: band.id)
+                        let first = draft.firstQuantity(in: band.id)
                         GridRow {
                             Text(first.map(String.init) ?? "–")
                             if band.maximum == nil {
@@ -370,23 +363,20 @@ struct PricingSettingsView: View {
     }
 
     private func priceBinding(planID: UUID, minutes: Int, people: Int) -> Binding<String> {
-        let slot = PricingDraft.PriceSlot(minutes: minutes, people: people)
+        let slot = PricingDraft.Rate(minutes: minutes, people: people)
         return Binding {
-            draft.plans.first { $0.id == planID }?.prices[slot] ?? ""
+            draft.plans.first { $0.id == planID }?.rates[slot] ?? ""
         } set: { text in
             guard let index = draft.plans.firstIndex(where: { $0.id == planID }) else { return }
-            draft.plans[index].prices[slot] = text.isEmpty ? nil : text
+            draft.plans[index].rates[slot] = text.isEmpty ? nil : text
         }
     }
 
     private func addDuration() {
-        guard let minutes = Int(newDuration.trimmingCharacters(in: .whitespaces)),
-              (1...1440).contains(minutes), !draft.durations.contains(minutes) else {
-            message = "Enter a duration from 1 to 1,440 minutes that you haven’t added yet."
+        guard draft.addDuration(newDuration) else {
+            message = PricingDraft.durationNotice
             return
         }
-        draft.durations.append(minutes)
-        draft.durations.sort()
         newDuration = ""
     }
 
@@ -413,36 +403,20 @@ struct PricingSettingsView: View {
     private func save() {
         guard canSave, let store else { return }
         do {
-            let settings = try draft.settings(locale: locale)
+            let settings = try draft.settings()
             _ = try practice?.pricingSyncBinding?()
             let (before, after) = try store.editSessionPricing(settings, expectedRevisionID: revisionID)
             revisionID = after.revisionID
             // Rebuild normalized fields while keeping discount row identities and keyboard focus.
-            draft.keepSavedValues(settings, locale: locale)
+            draft.keepSavedValues(after.settings)
             saved = draft
             message = "Pricing saved."
             practice?.recordPricingEdit(before: before, after: after)
         } catch SessionPricingError.settingsChanged {
             needsReload = true
             message = "Pricing changed while you were editing. Reload the saved settings to continue."
-        } catch SessionPricingError.invalidCapacity {
-            message = "Enter a whole number of people, starting at 1."
-        } catch SessionPricingError.invalidPlan {
-            message = "Give each pricing plan a different name."
-        } catch SessionPricingError.invalidDefaultPlan {
-            message = "Choose an available default price plan."
-        } catch SessionPricingError.invalidPrice {
-            let digits = draft.currency.fractionDigits
-            let precision = switch digits {
-            case 0: "as whole amounts"
-            case 1: "with up to 1 decimal place"
-            default: "with up to \(digits) decimal places"
-            }
-            message = "Enter prices from 0 to 10,000,000 \(draft.currency.code) \(precision)."
-        } catch SessionPricingError.invalidTaxRate {
-            message = "Enter a tax rate from 0% to 100%, with up to two decimal places."
-        } catch SessionPricingError.invalidDiscountBands {
-            message = "Enter increasing whole-number limits and discounts from 0% to 100%, with up to two decimal places."
+        } catch let problem as SessionPricingError {
+            message = draft.message(problem)
         } catch {
             message = "SlotIt couldn’t save pricing. Try again."
         }
@@ -582,146 +556,5 @@ private struct BillingCurrencyPicker: View {
             return "\(name) (\(code), \(symbol))"
         }
         return "\(name) (\(code))"
-    }
-}
-
-func currencyAmount(_ minorUnits: Int, in currency: BillingCurrency, locale: Locale) -> String {
-    currency.amount(minorUnits)
-        .formatted(.currency(code: currency.code).precision(.fractionLength(currency.fractionDigits)).locale(locale))
-}
-
-private struct PricingDraft: Equatable {
-    struct PriceSlot: Hashable {
-        let minutes: Int
-        let people: Int
-    }
-
-    struct Plan: Identifiable, Equatable {
-        let id: UUID
-        var name = ""
-        var prices: [PriceSlot: String] = [:]
-
-        init(id: UUID = UUID(), name: String = "", prices: [PriceSlot: String] = [:]) {
-            self.id = id
-            self.name = name
-            self.prices = prices
-        }
-
-        var displayName: String {
-            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            return trimmed.isEmpty ? "Unnamed plan" : trimmed
-        }
-    }
-
-    struct Band: Identifiable, Equatable {
-        let id = UUID()
-        var maximum: String?
-        var percentage: String
-    }
-
-    var durations: [Int] = []
-    var currency: BillingCurrency = .canadianDollar
-    var maximumPeople = "1"
-    var taxPercentage = "0"
-    var taxIncludedInPrice = true
-    var plans: [Plan] = []
-    var defaultPlanID: UUID?
-    var discounts = [Band(percentage: "0")]
-
-    var capacity: Int? {
-        guard let people = Int(maximumPeople.trimmingCharacters(in: .whitespaces)), people > 0 else { return nil }
-        return people
-    }
-
-    init() {}
-
-    init(_ pricing: SessionPricing, locale: Locale) {
-        durations = pricing.durations
-        currency = pricing.currency
-        maximumPeople = String(pricing.maximumPeople)
-        taxIncludedInPrice = pricing.taxIncludedInPrice
-        taxPercentage = Self.decimalText(pricing.taxBasisPoints, fractionalDigits: 0...2, locale: locale)
-        defaultPlanID = pricing.defaultPlanID
-        plans = pricing.plans.map { plan in
-            Plan(id: plan.id, name: plan.name, prices: Dictionary(uniqueKeysWithValues: plan.prices.map { price in
-                (PriceSlot(minutes: price.duration, people: price.people),
-                 pricing.currency.amount(price.cents).formatted(.number.grouping(.never)
-                    .precision(.fractionLength(pricing.currency.fractionDigits)).locale(locale)))
-            }))
-        }
-        discounts = pricing.discounts.map { band in
-            Band(maximum: band.maximumSessions.map(String.init),
-                 percentage: Self.decimalText(band.basisPoints, fractionalDigits: 0...2, locale: locale))
-        }
-    }
-
-    mutating func keepSavedValues(_ pricing: SessionPricing, locale: Locale) {
-        let normalized = PricingDraft(pricing, locale: locale)
-        plans = normalized.plans
-        defaultPlanID = normalized.defaultPlanID
-        for index in discounts.indices {
-            discounts[index].maximum = normalized.discounts[index].maximum
-            discounts[index].percentage = normalized.discounts[index].percentage
-        }
-        maximumPeople = normalized.maximumPeople
-        taxPercentage = normalized.taxPercentage
-        taxIncludedInPrice = normalized.taxIncludedInPrice
-    }
-
-    mutating func removeDuration(_ minutes: Int) {
-        durations.removeAll { $0 == minutes }
-        for index in plans.indices {
-            plans[index].prices = plans[index].prices.filter { $0.key.minutes != minutes }
-        }
-    }
-
-    mutating func addBand() {
-        discounts[discounts.count - 1].maximum = ""
-        discounts.append(Band(percentage: "0"))
-    }
-
-    mutating func removeBand(_ id: UUID) {
-        guard discounts.count > 1 else { return }
-        discounts.removeAll { $0.id == id }
-        discounts[discounts.count - 1].maximum = nil
-    }
-
-    func firstQuantity(for id: UUID) -> Int? {
-        guard let index = discounts.firstIndex(where: { $0.id == id }) else { return nil }
-        guard index > 0 else { return 0 }
-        guard let upper = discounts[index - 1].maximum, let count = Int(upper.trimmingCharacters(in: .whitespaces)),
-              (0..<Int.max).contains(count) else { return nil }
-        return count + 1
-    }
-
-    func settings(locale: Locale) throws -> SessionPricing {
-        guard let capacity else { throw SessionPricingError.invalidCapacity }
-        guard let tax = fixedPointHundredths(taxPercentage, locale: locale)
-        else { throw SessionPricingError.invalidTaxRate }
-        let plans = try plans.map { plan in
-            let prices = try plan.prices.compactMap { slot, value -> SessionPricing.Price? in
-                guard slot.people <= capacity, !value.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-                guard let cents = fixedPointUnits(value, fractionDigits: currency.fractionDigits, locale: locale,
-                                                 allowsExtraZeros: true) else { throw SessionPricingError.invalidPrice }
-                return SessionPricing.Price(duration: slot.minutes, people: slot.people, cents: cents)
-            }
-            .sorted { ($0.duration, $0.people) < ($1.duration, $1.people) }
-            return SessionPricing.Plan(id: plan.id, name: plan.name.trimmingCharacters(in: .whitespacesAndNewlines),
-                                       prices: prices)
-        }
-        let discounts = try discounts.map { band in
-            let maximum = band.maximum.flatMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-            guard band.maximum == nil || maximum != nil,
-                  let rate = fixedPointHundredths(band.percentage, locale: locale)
-            else { throw SessionPricingError.invalidDiscountBands }
-            return SessionPricing.DiscountBand(maximumSessions: maximum, basisPoints: rate)
-        }
-        return SessionPricing(durations: durations, maximumPeople: capacity, plans: plans,
-                              defaultPlanID: defaultPlanID, discounts: discounts,
-                              taxBasisPoints: tax, taxIncludedInPrice: taxIncludedInPrice, currency: currency)
-    }
-
-    private static func decimalText(_ hundredths: Int, fractionalDigits: ClosedRange<Int>, locale: Locale) -> String {
-        (Decimal(hundredths) / 100).formatted(.number.grouping(.never).precision(.fractionLength(fractionalDigits)).locale(locale))
     }
 }

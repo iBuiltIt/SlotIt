@@ -5,6 +5,54 @@ import Testing
 
 @MainActor
 struct DevelopmentVisitNoteSyncTests {
+    @Test(arguments: [false, true])
+    func interruptedNoteFollowsAPeerMoveButNeverACancellation(cancel: Bool) async throws {
+        let fixture = try await DevelopmentProfileCloudFixture()
+        let first = fixture.first
+        let second = fixture.second
+        let time = try AppointmentTime(civilDate: "2026-12-04", minuteOfDay: 540, zone: .gmt, duration: 60)
+        let visit = try first.store.book(clientID: fixture.clientID, at: time)
+        let booking = try await fixture.upload(first)
+        try await fixture.fetch(booking.map(\.operation.id), on: second)
+        let body = "Bring the practice log."
+        let draft = LocalPracticeDraft(id: UUID(), kind: .sessionNote, payload: Data(body.utf8))
+        try second.store.saveLocalDraft(draft)
+        #expect(try await fixture.pending(second).isEmpty)
+        let moved = try AppointmentTime(civilDate: "2026-12-05", minuteOfDay: 600, zone: .gmt, duration: 60)
+        if cancel {
+            try first.store.cancel(appointmentID: visit.id, reason: "Example cancellation")
+        } else {
+            _ = try first.store.move(appointmentID: visit.id, to: moved)
+        }
+        let changes = try await fixture.upload(first)
+        try await fixture.fetch(changes.map(\.operation.id), on: second)
+        let recovered = try second.store.sessionNoteDraftVisit(visitID: visit.id, slotID: nil, start: time.start,
+                                                               duration: time.duration, expectedRevisionID: nil)
+        #expect(try second.store.localDraft() == draft)
+        if cancel {
+            #expect(recovered == nil)
+            try second.store.discardLocalDraft(id: draft.id)
+            #expect(try second.store.appointments().isEmpty)
+        } else {
+            guard case .booking(let current) = recovered else {
+                Issue.record("Expected the same dated booking at the new time")
+                return
+            }
+            #expect(current.id == visit.id && current.time == moved)
+            try second.store.saveSessionNote(body, for: current.id, expectedRevisionID: nil,
+                                             completingDraft: draft.id, inBoundPractice: fixture.binding)
+            let note = try await fixture.upload(second)
+            #expect(note.count == 1)
+            try await fixture.fetch(note.map(\.operation.id), on: first)
+            for peer in [first, second] {
+                #expect(try peer.store.appointments() == [current])
+                #expect(try visibleNote(for: current, in: peer.store)?.text == body)
+            }
+        }
+        #expect(try second.store.localDraft() == nil)
+        try await fixture.checkCaughtUp()
+    }
+
     @Test func equalOfflineEditsSettleWithOneExactDecision() async throws {
         let fixture = try await DevelopmentProfileCloudFixture()
         let first = fixture.first

@@ -34,9 +34,10 @@ struct PracticeSyncIssues: Sendable {
     var hasBilling = false
     var hasAssignments = false
     var hasGroupOwnership = false
+    var hasPreservedWork = false
 
     var hasReview: Bool {
-        !profiles.isEmpty || !bookings.isEmpty || !notes.isEmpty || pricing != nil || hasEndDates
+        hasPreservedWork || !profiles.isEmpty || !bookings.isEmpty || !notes.isEmpty || pricing != nil || hasEndDates
             || hasCalendar || hasBilling || hasAssignments || hasGroupOwnership
     }
 
@@ -63,7 +64,8 @@ struct PracticeSyncIssues: Sendable {
             hasCalendar: ScheduleConflictButton.hasReviews(in: store),
             hasBilling: billing.practice || !billing.clients.isEmpty || !billing.visits.isEmpty,
             hasAssignments: !store.groupCreditAssignmentConflicts().isEmpty,
-            hasGroupOwnership: !store.groupOwnerEligibilityConflicts().isEmpty)
+            hasGroupOwnership: !store.groupOwnerEligibilityConflicts().isEmpty,
+            hasPreservedWork: (try? store.preservedWorkSummary(for: binding).total) != 0)
     }
 }
 
@@ -328,8 +330,14 @@ final class DevelopmentSyncHost {
         }, saveEdit: { [weak self, weak store] edit in
             guard let self, let store, isAvailable() else { throw PracticeSyncError.headChanged }
             try self.session.verifyLocalAccess(access)
-            try store.saveSessionNote(edit.text, for: edit.visitID, expectedRevisionID: edit.expectedRevisionID,
-                                      completingDraft: edit.draftID, inBoundPractice: binding)
+            switch edit.target {
+            case .booking(let id):
+                try store.saveSessionNote(edit.text, for: id, expectedRevisionID: edit.expectedRevisionID,
+                                          completingDraft: edit.draftID, inBoundPractice: binding)
+            case .proposal(let visit):
+                _ = try store.bookStandingVisit(visit, withSessionNote: edit.text, expectedRevisionID: edit.expectedRevisionID,
+                                                completingDraft: edit.draftID, inBoundPractice: binding)
+            }
             self.revision += 1
             self.localEditCommitted()
         })
@@ -407,6 +415,10 @@ final class DevelopmentSyncHost {
         let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
         let verified = try await session.resolveAccount(cachedIdentity: settings.cachedIdentity())
         let selection = try settings.selection(for: verified.account)
+        guard verified.canSync || selection != nil else {
+            await session.stop()
+            throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired
+        }
         try settings.save(verifiedAccount: verified.account, identity: verified.cachedIdentity,
                           binding: selection?.binding, location: selection?.location)
         cachedBinding = selection?.binding
@@ -418,6 +430,10 @@ final class DevelopmentSyncHost {
             Self.logger.info("Offline fixture proof: saved \(settings.identity != nil, privacy: .public), local \(identity != nil, privacy: .public), secure coding \(identity is NSSecureCoding, privacy: .public).")
         }
         let verified = try await session.resolveAccount(cachedIdentity: settings.identity)
+        guard verified.canSync || settings.binding != nil else {
+            await session.stop()
+            throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired
+        }
         if let binding = settings.binding, binding.account != verified.account {
             await session.stop()
             throw PracticeSyncError.wrongAccount
@@ -444,36 +460,48 @@ final class DevelopmentSyncHost {
         try await session.start(store: store, binding: binding, access: access)
     }
 
+    var canRetrySync: Bool {
+        access != nil && cachedBinding != nil && cachedBinding == session.binding && !session.isBusy
+    }
+
+    var offlineBinding: PracticeSyncBinding? {
+        guard access != nil, session.status == .offline, cachedBinding == session.binding else { return nil }
+        return cachedBinding
+    }
+
+    /// The engine isn't running after an offline launch. Retry only while
+    /// this same copy is visible, backing off if iCloud remains unavailable.
+    func retryWhileOffline() async {
+        guard let binding = offlineBinding else { return }
+        var delay = 5
+        while !Task.isCancelled, offlineBinding == binding {
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard !Task.isCancelled, offlineBinding == binding else { return }
+            guard canRetrySync else { continue }
+            // The view task ends as soon as status changes to syncing.
+            // Let the in-flight command finish under the session's own checks.
+            await Task {
+                if offlineBinding == binding, canRetrySync { await syncNow() }
+            }.value
+            delay = min(delay * 2, 60)
+        }
+    }
+
     func syncNow() async {
         failure = nil
-        do { try await session.syncNow() }
-        catch DevelopmentPracticeSyncSessionError.syncOffline {
+        do {
+            if let access, !access.canSync {
+                let verified = try await session.resolveAccount(cachedIdentity: access.cachedIdentity)
+                self.access = verified
+                guard verified.canSync else { return }
+            }
+            try await session.syncNow()
+        } catch DevelopmentPracticeSyncSessionError.syncOffline {
             // The accepted workspace's sync status is already available.
         } catch {
             if !session.editsPaused { display(error, whileSyncing: true) }
         }
     }
-
-    #if os(macOS)
-    func reviewPendingSessionPricing(in store: PracticeStore) -> PracticeSyncOperation? {
-        guard let access, let binding = cachedBinding,
-              session.canPresentLocalReview(in: store, binding: binding, access: access),
-              let revisionID = try? store.sessionPricing().revisionID else { return nil }
-        return try? store.previewPendingSessionPricingRevision(revisionID, for: binding)
-    }
-
-    func shareSessionPricing(_ reviewed: PracticeSyncOperation, in store: PracticeStore) async {
-        guard let access else { return }
-        failure = nil
-        do {
-            try await session.sharePendingSessionPricing(reviewed, in: store, access: access)
-            try await session.localChangesCommitted()
-            await syncNow()
-        } catch {
-            display(error)
-        }
-    }
-    #endif
 
     func adoptRequiredReplacement(in store: PracticeStore) async throws -> PracticeSyncBinding {
         guard let access, let binding = cachedBinding else { throw PracticeSyncError.wrongAccount }
@@ -515,6 +543,10 @@ final class DevelopmentSyncHost {
             failure = "iCloud already has a different set of SlotIt data."
         case PracticeSyncError.initializationInProgress:
             failure = "SlotIt is setting up or restoring your data in iCloud."
+        case PracticeSyncError.headChanged where cachedBinding == nil:
+            failure = "Your SlotIt data changed in iCloud. Check again before continuing."
+        case PracticeSyncRestoreError.recoveryRequired where cachedBinding == nil:
+            failure = "SlotIt couldn’t verify a copy to open. Check iCloud again and keep your backups."
         case PracticeSyncError.invalidBaseline:
             failure = "Couldn’t verify the iCloud copy. Try publishing again."
         case PracticeSyncError.sourceChanged:
@@ -531,6 +563,10 @@ final class DevelopmentSyncHost {
             failure = "This version of SlotIt can’t open one of the saved records."
         case DevelopmentPracticeSyncSessionError.entitlementUnavailable:
             failure = "This build can’t use iCloud. Check that SlotIt is signed for iCloud."
+        case DevelopmentPracticeSyncSessionError.verifiedAccountRequired:
+            failure = "Connect to the internet to verify your Apple Account and open SlotIt."
+        case _ where access == nil && session.status == .offline:
+            failure = "SlotIt couldn’t verify your Apple Account offline. Reconnect and try again."
         case DevelopmentPracticeSyncSessionError.busy, is CancellationError:
             break
         default:

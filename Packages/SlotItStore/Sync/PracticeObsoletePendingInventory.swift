@@ -165,7 +165,7 @@ enum PracticeObsoletePendingInventory {
         }
     }
 
-    private static func requireReplacement(_ replacement: PracticeSyncBinding, of source: PracticeSyncBinding) throws {
+    static func requireReplacement(_ replacement: PracticeSyncBinding, of source: PracticeSyncBinding) throws {
         guard replacement.account == source.account else { throw PracticeSyncError.wrongAccount }
         guard replacement.practiceID == source.practiceID else { throw PracticeSyncError.wrongPractice }
         guard source.generation.isValid, replacement.generation.isValid,

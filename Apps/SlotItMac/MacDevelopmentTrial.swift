@@ -16,6 +16,7 @@ struct MacDevelopmentTrial: View {
     @State private var hasSeparateWorkspace = false
     @State private var choosing = false
     @State private var cloudChoice: PracticeSyncBinding?
+    @State private var recovery: PracticeSyncRecoveryReview?
     @State private var canCreatePractice = false
     @State private var publishOnOpen = false
     @State private var askingToPublish = false
@@ -28,6 +29,7 @@ struct MacDevelopmentTrial: View {
     @State private var showingRecurringEndDates = false
     @State private var restoreReview: RestoreReview?
     @State private var syncIssues = PracticeSyncIssues()
+    @State private var showingPreservedWork = false
     @State private var showingSyncIssues = false
     @State private var pricingReview: PricingReview?
     @State private var selectedProfile: Client?
@@ -71,6 +73,9 @@ struct MacDevelopmentTrial: View {
 
     var body: some View {
         workspaceWithSyncObservers
+        .task(id: scenePhase == .active ? sync.offlineBinding : nil) {
+            if scenePhase == .active { await sync.retryWhileOffline() }
+        }
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
                 forgetWorkspace()
@@ -158,6 +163,12 @@ struct MacDevelopmentTrial: View {
                     .environment(\.macSyncReview, needsSyncReview ? { showingSyncIssues = true } : nil)
                     .environment(\.macSyncEditsPaused, sync.editsPaused)
                     .id(sync.cachedBinding?.generation.zone.zoneName)
+            } else if let recovery, sync.access?.account == recovery.revision.head.account {
+                PracticeRecoveryView(review: recovery, resolve: { action in
+                    Task { await recover(recovery, action: action) }
+                }, checkAgain: { Task { await verify() } })
+                .id(recovery.revision.changeTag)
+                .disabled(choosing)
             } else {
                 ContentUnavailableView {
                     Label("Set Up SlotIt", systemImage: "icloud")
@@ -263,6 +274,7 @@ struct MacDevelopmentTrial: View {
 
     private func clearSyncReviews() {
         syncIssues = PracticeSyncIssues()
+        showingPreservedWork = false
         showingSyncIssues = false
         showingRecurringEndDates = false
         pricingReview = nil
@@ -311,6 +323,10 @@ struct MacDevelopmentTrial: View {
                         }
                     }
                 }
+                if syncIssues.hasPreservedWork {
+                    Button("Preserved Work…") { showingPreservedWork = true }
+                        .disabled(!canReview())
+                }
                 ForEach(syncIssues.profiles) { client in
                     Button("Review Profile Changes for \(client.name)…") { selectedProfile = client }
                         .disabled(!canReview())
@@ -353,6 +369,12 @@ struct MacDevelopmentTrial: View {
         }
         .frame(minWidth: 430, idealWidth: 500, minHeight: 240, idealHeight: 320)
         .environment(sync)
+        .sheet(isPresented: $showingPreservedWork) {
+            PreservedWorkView(sync: sync, store: practice.store, reader: practice.reader, binding: binding) {
+                syncIssues.hasPreservedWork = false
+                if !needsSyncReview { showingSyncIssues = false }
+            }
+        }
         .sheet(item: $selectedProfile) { client in
             ClientProfileConflictReview(store: practice.store, reader: practice.reader, clientID: client.id,
                                         didSaveChoice: didSave)
@@ -401,7 +423,15 @@ struct MacDevelopmentTrial: View {
         } else {
             startOver = nil
         }
-        return SharedPracticeRestore(present: canRestore ? { showingReplacementBackup = true } : nil, startOver: startOver)
+        let selected = openedWorkspace
+        let access = sync.access
+        return SharedPracticeRestore(present: canRestore ? { showingReplacementBackup = true } : nil,
+                                     startOver: startOver, verifyBackupAccess: {
+            guard let access else { throw PracticeSyncError.wrongAccount }
+            try sync.session.verifyLocalAccess(access)
+            guard let selected, openedWorkspace?.store === selected.store,
+                  sync.cachedBinding == selected.binding else { throw PracticeSyncError.headChanged }
+        }, reviewingBackup: showingReplacementBackup)
     }
 
     private var restoreViews: some View {
@@ -413,8 +443,9 @@ struct MacDevelopmentTrial: View {
             }
             .sheet(isPresented: $showingReplacementBackup) {
                 if let binding = openedWorkspace?.binding ?? cloudChoice, let access = sync.access {
-                    MacPracticeReplacementPreview(store: openedWorkspace?.store, binding: binding, verifyAccess: {
+                    MacPracticeReplacementPreview(workspace: openedWorkspace, binding: binding, verifyAccess: {
                         try sync.session.verifyLocalAccess(access)
+                        guard (openedWorkspace?.binding ?? cloudChoice) == binding else { throw PracticeSyncError.headChanged }
                     }, onReplace: { preparation, discardUnsent in
                         try await replaceSharedPractice(binding, discardUnsent: discardUnsent) { _ in preparation }
                     })
@@ -457,6 +488,7 @@ struct MacDevelopmentTrial: View {
         clearSyncReviews()
         opensLocalWorkspace = false
         cloudChoice = nil
+        recovery = nil
     }
 
     private func checkCloudOnActivation() {
@@ -486,6 +518,7 @@ struct MacDevelopmentTrial: View {
     private func verify() async {
         guard !choosing, !resetFailed else { return }
         choosing = true
+        recovery = nil
         defer { choosing = false }
         do {
             try await sync.verifyAccount()
@@ -507,12 +540,26 @@ struct MacDevelopmentTrial: View {
                 cloudChoice = binding
             case .absent, .uninitialized:
                 canCreatePractice = true
-            case .staging, .cutover:
+            case .staging(let revision), .cutover(let revision):
                 if hasSeparateWorkspace {
                     publishOnOpen = true
                     openLocalWorkspace()
+                } else {
+                    recovery = try await sync.session.reviewRecovery(revision, access: access)
                 }
             }
+        } catch { sync.display(error) }
+    }
+
+    private func recover(_ review: PracticeSyncRecoveryReview, action: PracticeSyncRecoveryReview.Action) async {
+        guard !choosing, recovery == review, let access = sync.access, sync.cachedBinding == nil,
+              !hasSeparateWorkspace, practice == nil else { return }
+        choosing = true
+        recovery = nil
+        defer { choosing = false }
+        do {
+            let binding = try await sync.session.resolveRecovery(review, action: action, access: access)
+            try await adoptVerifiedPractice(binding, access: access)
         } catch { sync.display(error) }
     }
 
@@ -534,6 +581,10 @@ struct MacDevelopmentTrial: View {
         guard !choosing, let access = sync.access else { throw DevelopmentPracticeSyncSessionError.busy }
         choosing = true
         defer { choosing = false }
+        try await adoptVerifiedPractice(binding, access: access)
+    }
+
+    private func adoptVerifiedPractice(_ binding: PracticeSyncBinding, access: DevelopmentPracticeSyncAccess) async throws {
         let opened = try await MacDevelopmentPracticeAdoption(session: sync.session).adopt(selected: binding, access: access,
             intoRegularPractice: !hasSeparateWorkspace)
         try await connect(opened)
@@ -684,11 +735,9 @@ struct MacDevelopmentTrial: View {
 
 struct MacSyncSettings: View {
     let sync: DevelopmentSyncHost
-    let practice: CalendarPractice?
 
     private var canSync: Bool {
-        sync.access?.canSync == true && sync.cachedBinding != nil && sync.cachedBinding == sync.session.binding
-            && !sync.session.isBusy && !sync.editsPaused
+        sync.canRetrySync && !sync.editsPaused
     }
 
     var body: some View {
@@ -696,10 +745,6 @@ struct MacSyncSettings: View {
             HStack {
                 Text(sync.statusMessage)
                 Spacer()
-                if let store = practice?.store, let reviewed = sync.reviewPendingSessionPricing(in: store) {
-                    Button("Share Pricing Settings") { Task { await sync.shareSessionPricing(reviewed, in: store) } }
-                        .disabled(!canSync)
-                }
                 Button("Sync Now") { Task { await sync.syncNow() } }
                     .disabled(!canSync)
             }

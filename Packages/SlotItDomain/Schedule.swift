@@ -788,6 +788,24 @@ public struct StandingSlot: Identifiable, Equatable, Sendable {
 public struct StandingVisit: Identifiable, Equatable, Sendable {
     public let slot: StandingSlot
     public let civilDate: String
+    /// The dates on which a visit lasting up to 24 hours could have started.
+    /// A short day during a clock change can require looking back two civil dates.
+    public static func candidateStartDays(for day: Date, calendar: Calendar) -> [Date] {
+        let start = calendar.startOfDay(for: day)
+        var dates = [start]
+        let earliest = start.addingTimeInterval(-24 * 60 * 60)
+        while let first = dates.first, first > earliest {
+            dates.insert(calendar.startOfDay(for: first.addingTimeInterval(-1)), at: 0)
+        }
+        return dates
+    }
+
+    public func appears(on day: Date, calendar: Calendar) -> Bool {
+        guard let time else { return civilDate == AppointmentTime.dayKey(day, in: calendar) }
+        guard let interval = calendar.dateInterval(of: .day, for: day) else { return false }
+        return time.start < interval.end && interval.start < time.end
+    }
+
     // A recurring wall time may fall in a daylight-saving gap on this date.
     public let time: AppointmentTime?
 

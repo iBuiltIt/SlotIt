@@ -54,11 +54,63 @@ import Testing
         #expect(try Fixture.localIntentIDs(in: store) == [clear.operation.id])
     }
 
+    @Test(arguments: [false, true])
+    func anOpenNoteCannotSaveAcrossAccountsOrWorkspaceReplacements(repeatVisit: Bool) throws {
+        let fixture = try Fixture(bookVisit: !repeatVisit, body: "Original")
+        let store = try fixture.peer()
+        let save: (PracticeSyncBinding) throws -> Void
+        if let visit = fixture.visit {
+            let revision = try #require(try Fixture.note(for: visit, in: store)).revisionID
+            save = { binding in
+                try store.saveSessionNote("Changed", for: visit.id, expectedRevisionID: revision,
+                                          inBoundPractice: binding)
+            }
+        } else {
+            let slot = try store.addStandingSlot(clientID: fixture.client.id, startingAt: Fixture.time())
+            let visit = try #require(slot.visit(on: slot.firstTime.start))
+            save = { binding in
+                _ = try store.bookStandingVisit(visit, withSessionNote: "Changed", expectedRevisionID: nil,
+                                                inBoundPractice: binding)
+            }
+        }
+        let before = try store.appointments()
+        #expect(throws: PracticeSyncError.wrongAccount) { try save(fixture.differentBinding(owner: "OtherFakeOwner")) }
+        #expect(throws: PracticeSyncError.headChanged) { try save(fixture.differentBinding(generation: 2)) }
+        #expect(try Fixture.localIntentIDs(in: store).isEmpty)
+        #expect(try store.appointments() == before)
+        if let visit = fixture.visit {
+            #expect(try Fixture.note(for: visit, in: store)?.text == "Original")
+        }
+
+        try save(fixture.binding)
+        let visits = try store.appointments()
+        #expect(visits.count == 1)
+        let saved = try #require(visits.first)
+        #expect(try Fixture.note(for: saved, in: store)?.text == "Changed")
+        #expect(try Fixture.localIntentIDs(in: store).count == 1)
+    }
+
     @Test func aBoundStandingBookingAndItsNoteRollBackTogetherWhenEnrollmentFails() throws {
         let fixture = try Fixture(bookVisit: false)
         let store = try fixture.peer()
         let slot = try store.addStandingSlot(clientID: fixture.client.id, startingAt: Fixture.time())
         let proposal = try #require(slot.visit(on: slot.firstTime.start))
+        let draft = LocalPracticeDraft(id: UUID(), kind: .sessionNote, payload: Data("Saved with the visit".utf8))
+        try store.saveLocalDraft(draft)
+        func recover() throws -> SessionNoteDraftVisit? {
+            try store.sessionNoteDraftVisit(visitID: proposal.id, slotID: slot.id, start: slot.firstTime.start,
+                                            duration: slot.firstTime.duration, expectedRevisionID: nil)
+        }
+        func save(binding: PracticeSyncBinding? = nil) throws -> Appointment {
+            try store.bookStandingVisit(proposal, withSessionNote: "Saved with the visit", expectedRevisionID: nil,
+                                        completingDraft: draft.id, inBoundPractice: binding ?? fixture.binding)
+        }
+        #expect(try recover() == .proposal(proposal))
+        #expect(try store.appointments().isEmpty)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try save(binding: fixture.differentBinding(owner: "OtherFakeOwner"))
+        }
+        #expect(try store.localDraft() == draft)
         try store.db.write { db in
             try db.execute(sql: """
                 CREATE TRIGGER interrupt_note_enrollment BEFORE INSERT ON practice_sync_note_outbox
@@ -66,15 +118,20 @@ import Testing
                 """)
         }
         #expect(throws: DatabaseError.self) {
-            try store.bookStandingVisit(proposal, withSessionNote: "Saved with the visit", expectedRevisionID: nil)
+            try save()
         }
+        #expect(try store.localDraft() == draft)
         #expect(try store.appointments().isEmpty)
         #expect(try Fixture.localIntentIDs(in: store).isEmpty)
         #expect(try store.db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM appointment_outbox") } == 0)
         try store.db.write { try $0.execute(sql: "DROP TRIGGER interrupt_note_enrollment") }
 
-        let visit = try store.bookStandingVisit(proposal, withSessionNote: "Saved with the visit", expectedRevisionID: nil)
+        let visit = try save()
         #expect(visit.id == proposal.id)
+        #expect(try store.localDraft() == nil)
+        #expect(try recover() == nil)
+        #expect(throws: LocalPracticeDraftError.changed) { try save() }
+        #expect(try store.appointments() == [visit])
         #expect(try Fixture.note(for: visit, in: store)?.text == "Saved with the visit")
         #expect(try Fixture.localIntentIDs(in: store).count == 1)
         #expect(try store.pendingSessionNoteSyncOperations(for: fixture.binding).isEmpty)

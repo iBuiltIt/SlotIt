@@ -368,6 +368,7 @@ func reviewingOneCardWeekBooksOnlyTheSelectedOccurrence(isGroup: Bool) throws {
     let block = try peer.saveTrainerBlock(civilDate: time.civilDate, localMinutes: 900..<960)
     #expect(try store.previewStandingBooking(selected).issue == .trainerBlocked)
     #expect(throws: ScheduleError.trainerBlocked) { try store.bookStandingVisits([preview.visit]) }
+    #expect(throws: ScheduleError.trainerBlocked) { try store.lockStandingVisit(preview.visit) }
     #expect(try store.bookingHistory(appointmentID: selected.id).isEmpty)
     try peer.withdrawTrainerBlock(id: block.id)
     let refreshed = try store.previewStandingBooking(selected)
@@ -381,6 +382,15 @@ func reviewingOneCardWeekBooksOnlyTheSelectedOccurrence(isGroup: Bool) throws {
     #expect(try reopened.projectedStandingVisits(on: first.start).first?.time == first)
     #expect(try reopened.projectedStandingVisits(on: skippedTime.start).isEmpty)
     #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == later)
+
+    let revisedTime = try practice.time(time.civilDate, minute: 600)
+    let revisedLater = try practice.time(later.civilDate, minute: 600)
+    let revision = try reopened.previewStandingRevision(from: selected, startingAt: revisedTime)
+    _ = try reopened.saveStandingRevision(revision, id: UUID())
+    #expect(try reopened.appointments() == saved + [existing])
+    #expect(try reopened.bookingStates().first { $0.id == selected.id }?.phase == .scheduled)
+    #expect(try reopened.projectedStandingVisits(on: time.start).isEmpty)
+    #expect(try reopened.projectedStandingVisits(on: later.start).first?.time == revisedLater)
 }
 
 @Test(arguments: [false, true])
@@ -626,6 +636,7 @@ func editingWeeklyVisitsKeepsSavedVisitsAndOccurrenceHistory(isGroup: Bool) thro
     #expect(try db.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM standing_slot_revision_outbox") } == 1)
     #expect(throws: BookingError.appointmentChanged) { try peer.endStandingSlot(from: selected) }
     #expect(throws: ScheduleError.standingVisitUnavailable) { try peer.bookStandingVisits([selected]) }
+    #expect(throws: BookingError.appointmentChanged) { try peer.lockStandingVisit(selected) }
 
     let reopened = try practice.open()
     #expect(try reopened.projectedStandingVisits(on: original.start).first?.time == original)
@@ -2194,6 +2205,10 @@ func settlingGroupPaymentBeforeTheScheduledEnd(usesSmallerPackage: Bool) throws 
     let waiver = try store.previewGroupOverages(groupID: group.id, resolution: .waive, selecting: [visits[4].id])
     try store.saveGroupOverages(waiver)
     #expect(try store.groupAttendanceReviews()[visits[4].id]?.decision?.overage == .waived(coveredPeople: 2))
+    let finances = try store.groupFinances(groupID: group.id)
+    #expect(finances.purchases.isEmpty)
+    #expect(finances.openOverages == 3)
+    #expect(finances.adjustments.map(\.visitTime) == [visits[4].time])
     #expect(try store.groupOverageSummary(groupID: group.id).openCount == 3)
     #expect(try store.soloPackages(clientID: jack.id).balances == [doubles: 1, triples: 0, otherDuration: 10])
     #expect(try store.attendanceLog(for: meghan.id).count == 4)
@@ -3745,6 +3760,40 @@ private final class GroupPractice {
             try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM client_group_outbox") ?? 0
         }
     }
+}
+
+@Test func groupFinancesKeepThePaidUpgradeWithTheGroupReceipt() throws {
+    let practice = GroupPractice()
+    let store = try practice.open(asOf: "2026-12-15")
+    let plan = SessionPricing.Plan(id: practice.plan.id, name: practice.plan.name, prices: [
+        .init(duration: 90, people: 2, cents: 10_000), .init(duration: 90, people: 3, cents: 12_000)
+    ])
+    try practice.setPricing(in: store, plans: [plan])
+    let owner = try store.addClient(name: "Alex Example")
+    let member = try store.addClient(name: "Blair Example")
+    let group = try store.createClientGroup(memberIDs: [owner.id, member.id], defaults: practice.defaults)
+    let account = PackagePurchaseAccount.group(group.id)
+    let package = GroupPackage(duration: 90, people: 2)
+    let receipt = try #require(store.packagePurchaseOffer(for: account).quote(package, sessions: 1, date: "2026-12-01"))
+    let id = UUID()
+    try store.recordPackagePurchase(receipt, for: account, id: id)
+    let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                               at: practice.time("2026-12-10", duration: 90))
+    let session = try store.groupAttendanceSession(for: visit)
+    let decision = GroupAttendanceDecision(attendeeIDs: [owner.id, member.id], purchaseID: id, guestCount: 1,
+                                           overage: .open(coveredPeople: 2))
+    let operation = GroupAttendanceOperation(appointmentID: visit.id, roster: session.roster, scheduled: visit.time,
+                                             bookingHeads: session.bookingHeads, decision: decision)
+    try store.replayLedgerEntries([LedgerEntry(clientID: nil, recordedAt: visit.time.end, fact: .groupAttendance(operation))])
+    let payment = try #require(store.reviewVisitPayment(for: visit).first(where: \.isHost)?.dropInPayment)
+    let upgrade = try #require(payment.upgrade)
+    try store.saveDropInPayment(.upgrade, from: payment, id: UUID())
+    try store.setTracksPayments(false)
+    let finances = try store.groupFinances(groupID: group.id)
+    #expect(finances.purchases.map(\.activity) == [.sessionUpgrade(upgrade), .packagePurchase(receipt)])
+    #expect(finances.balances[package] == 0)
+    #expect(finances.openOverages == 0)
+    #expect(try !store.sessionLog(for: owner.id).contains { $0.activity == .sessionUpgrade(upgrade) })
 }
 
 @Test func peopleOwnGroupCreditAndCanAssignAndTransferOnlyUnusedSessions() throws {

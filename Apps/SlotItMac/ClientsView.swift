@@ -4,30 +4,6 @@ import UniformTypeIdentifiers
 import SlotItDomain
 import SlotItStore
 
-func fixedPointHundredths(_ value: String, locale: Locale) -> Int? {
-    fixedPointUnits(value, fractionDigits: 2, locale: locale)
-}
-
-func fixedPointUnits(_ value: String, fractionDigits: Int, locale: Locale, allowsExtraZeros: Bool = false) -> Int? {
-    let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
-    var parts = text.components(separatedBy: locale.decimalSeparator ?? ".")
-    guard parts.count <= 2, parts.contains(where: { !$0.isEmpty }) else { return nil }
-    for index in parts.indices {
-        var digits = ""
-        for scalar in parts[index].unicodeScalars {
-            guard scalar.properties.numericType == .decimal,
-                  let digit = Character(scalar).wholeNumberValue else { return nil }
-            digits += String(digit)
-        }
-        parts[index] = digits
-    }
-    let whole = parts[0].isEmpty ? "0" : parts[0]
-    let fraction = parts.count == 2 ? parts[1] : ""
-    guard fraction.count <= fractionDigits ||
-            (allowsExtraZeros && fraction.dropFirst(fractionDigits).allSatisfy { $0 == "0" }) else { return nil }
-    return Int(whole + String(fraction.prefix(fractionDigits)).padding(toLength: fractionDigits, withPad: "0", startingAt: 0))
-}
-
 func sessionCountText(_ quarterUnits: Int) -> String {
     (Double(quarterUnits) / 4).formatted()
 }

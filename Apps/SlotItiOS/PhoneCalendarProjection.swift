@@ -89,7 +89,7 @@ struct PhoneCalendarProjection: Sendable {
         let clientNames: [String]
         let participantIDs: Set<UUID>
         let sessionIDs: Set<UUID>
-        let time: AppointmentTime
+        let time: AppointmentTime?
         let status: Status
         let isRepeating: Bool
         let isLocked: Bool
@@ -122,13 +122,10 @@ struct PhoneCalendarProjection: Sendable {
         }
         let dropIns = (try? store.dayAttendeePlans())?.dropIns ?? [:]
         let attendance = (try? store.groupAttendanceReviews()) ?? [:]
-        let bookingStates = try store.bookingStates()
-        let states = Dictionary(uniqueKeysWithValues: bookingStates.map { ($0.id, $0) })
-        let repeatingIDs = try store.repeatingBookingIDs(for: bookingStates)
-        let blocks = try store.trainerBlocks()
-        let previousDay = days.first.flatMap { calendar.date(byAdding: .day, value: -1, to: $0) }
-        let projectionDates = [previousDay].compactMap { $0 } + days
-        let proposals = try store.projectedStandingVisits(on: projectionDates)
+        let projectionDates = (days.first.map { StandingVisit.candidateStartDays(for: $0, calendar: calendar) } ?? [])
+            + days.dropFirst()
+        let standing = try store.standingCalendar(on: projectionDates)
+        let states = Dictionary(uniqueKeysWithValues: standing.bookingStates.map { ($0.id, $0) })
         let bookings = try store.appointments()
         let firstDay = days.first ?? .distantFuture
         let lastDay = days.last.flatMap { calendar.dateInterval(of: .day, for: $0)?.end } ?? .distantPast
@@ -163,9 +160,13 @@ struct PhoneCalendarProjection: Sendable {
             return [solo?.name, solo?.nickname].compactMap { $0 }
         }
 
-        func add(_ visit: Visit) {
-            var covered = calendar.startOfDay(for: visit.time.start)
-            while covered < visit.time.end {
+        func add(_ visit: Visit, civilDate: String? = nil) {
+            guard let time = visit.time else {
+                if let civilDate, dayKeys.contains(civilDate) { visits[civilDate, default: []].append(visit) }
+                return
+            }
+            var covered = calendar.startOfDay(for: time.start)
+            while covered < time.end {
                 let key = AppointmentTime.dayKey(covered, in: calendar)
                 if dayKeys.contains(key) { visits[key, default: []].append(visit) }
                 guard let next = calendar.dateInterval(of: .day, for: covered)?.end, covered < next else { break }
@@ -176,7 +177,7 @@ struct PhoneCalendarProjection: Sendable {
         let pausedBookingIDs = Set(try store.appointmentsNeedingTrainerBlockReview().map(\.id))
         for booking in bookings {
             let state = states[booking.id]
-            let repeating = repeatingIDs.contains(booking.id)
+            let repeating = standing.repeatingBookingIDs.contains(booking.id)
             let locked = state?.phase == .confirmed
             let status: Visit.Status = if state?.overlappingBookingIDs.isEmpty == false { .needsReview }
                 else if pausedBookingIDs.contains(booking.id) { .paused }
@@ -204,28 +205,25 @@ struct PhoneCalendarProjection: Sendable {
             }
         }
 
-        for (day, proposed) in zip(projectionDates, proposals) {
-            try Task.checkCancellation()
-            for (projections, status) in [(proposed, Visit.Status.scheduled),
-                                          (try store.standingVisitsNeedingNewTime(on: day), .needsNewTime)] {
-                for visit in projections {
-                    guard let time = visit.time else { continue }
-                    let people = participantIDs(for: visit.slot.group?.roster, solo: visit.slot.client)
-                    add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
-                              clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client),
-                              participantIDs: filterClients(people, for: visit.id),
-                              sessionIDs: sessionIDs(people, visitID: visit.id),
-                              time: time, status: blocks.contains { $0.overlaps(time) } ? .paused : status,
-                              isRepeating: true, isLocked: false, removal: includesRemoval ? .proposal(visit) : nil))
-                }
+        for (projections, status) in [(standing.unblocked, Visit.Status.scheduled), (standing.blocked, .paused)] {
+            for visit in projections {
+                try Task.checkCancellation()
+                let people = participantIDs(for: visit.slot.group?.roster, solo: visit.slot.client)
+                add(Visit(id: visit.id.uuidString, visitID: visit.id, name: visit.slot.displayName,
+                          clientNames: names(for: visit.slot.group?.roster, solo: visit.slot.client),
+                          participantIDs: filterClients(people, for: visit.id),
+                          sessionIDs: sessionIDs(people, visitID: visit.id),
+                          time: visit.time, status: visit.time == nil ? .needsNewTime : status,
+                          isRepeating: true, isLocked: false,
+                          removal: includesRemoval && visit.time != nil ? .proposal(visit) : nil), civilDate: visit.civilDate)
             }
         }
         let rows = days.map { day in
             let dayKey = AppointmentTime.dayKey(day, in: calendar)
             let ordered = (visits.removeValue(forKey: dayKey) ?? []).sorted {
-                ($0.time.start, $0.id) < ($1.time.start, $1.id)
+                ($0.time?.start ?? .distantPast, $0.id) < ($1.time?.start ?? .distantPast, $1.id)
             }
-            return Day(date: day, visits: ordered, blackouts: blocks.compactMap { $0.occurrence(on: day) })
+            return Day(date: day, visits: ordered, blackouts: standing.trainerBlocks.compactMap { $0.occurrence(on: day) })
         }
         return Self(days: rows, birthdayCandidates: birthdayCandidates)
     }

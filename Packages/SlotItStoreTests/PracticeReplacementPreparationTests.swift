@@ -5,6 +5,39 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeReplacementPreparationTests {
+    @Test func connectedReaderPreviewsWithoutReplacingAndAdoptionKeepsPendingWork() async throws {
+        let fixture = try Fixture()
+        let binding = fixture.binding
+        let url = fixture.directory.appending(path: "Phone.sqlite")
+        let store = try PracticeStore(url: url)
+        try store.importInitialSyncDownload(.init(binding: binding, baseline: fixture.source.baseline, laterOperations: []))
+        let file = try fixture.export(store)
+        let moved = try store.move(appointmentID: fixture.visit.id, to: fixture.time(minute: 720))
+        let draft = LocalPracticeDraft(id: UUID(), kind: .sessionNote, payload: Data("Draft".utf8))
+        try store.saveLocalDraft(draft)
+        let reader = try PracticeReader(url: url)
+        let preview = try await reader.read { try $0.preparePracticeReplacement(from: file, replacing: binding) }
+        #expect(!preview.isStartOver)
+        #expect(try store.appointments() == [moved])
+        #expect(try store.localPracticeSyncPendingCount(for: binding) == 1)
+        #expect(try store.localDraft() == draft)
+
+        let next = fixture.generation(2, baseline: preview.baseline)
+        let head = PracticeSyncHeadRevision(head: .init(account: next.account, practiceID: next.practiceID,
+            phase: .active(next.generation), highestAllocatedGeneration: next.generation.number,
+            latestDisposition: .published(UUID())), changeTag: "Fake phone restore")
+        let download = PracticeSyncDownload(binding: next, baseline: preview.baseline, laterOperations: [])
+        try store.adoptVerifiedReplacement(download, from: preview.binding, authenticatedHead: head)
+        #expect(try store.appointments() == [fixture.visit])
+        #expect(try store.preservedWorkSummary(for: next).moves == 1)
+        #expect(try store.preservedWorkSummary(for: next).drafts == 1)
+        #expect(throws: PracticeSyncError.headChanged) { try store.localPracticeSyncPendingCount(for: preview.binding) }
+        #expect(try store.localPracticeSyncPendingCount(for: next) == 0)
+        let reopened = try PracticeStore(url: url)
+        _ = try reopened.move(appointmentID: fixture.visit.id, to: fixture.time(minute: 780))
+        #expect(try reopened.localPracticeSyncPendingCount(for: next) == 1)
+    }
+
     @Test func freshDeviceCanPreviewBackupWithoutOpeningTheSharedPractice() throws {
         let fixture = try Fixture()
         let file = try fixture.export()

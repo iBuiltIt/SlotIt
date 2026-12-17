@@ -7,8 +7,8 @@ import SlotItStore
 public enum DevelopmentPracticeCloudHead: Equatable, Sendable {
     case absent
     case uninitialized(practiceID: UUID)
-    case staging(practiceID: UUID)
-    case cutover(practiceID: UUID)
+    case staging(PracticeSyncHeadRevision)
+    case cutover(PracticeSyncHeadRevision)
     case active(PracticeSyncBinding)
 
     init(_ revision: PracticeSyncHeadRevision?, for account: PracticeSyncAccount) throws {
@@ -22,8 +22,8 @@ public enum DevelopmentPracticeCloudHead: Equatable, Sendable {
             guard attempt.target.zone.ownerName == account.userRecordName,
                   attempt.prior.map({ $0.zone.ownerName == account.userRecordName }) ?? true
             else { throw PracticeSyncError.wrongAccount }
-            if case .staging = head.phase { self = .staging(practiceID: head.practiceID) }
-            else { self = .cutover(practiceID: head.practiceID) }
+            if case .staging = head.phase { self = .staging(revision) }
+            else { self = .cutover(revision) }
         case .active(let generation):
             guard generation.zone.ownerName == account.userRecordName else { throw PracticeSyncError.wrongAccount }
             self = .active(PracticeSyncBinding(account: account, practiceID: head.practiceID, generation: generation))
@@ -53,6 +53,7 @@ public final class DevelopmentPracticeSyncSession {
     public private(set) var editsPaused = false
     public private(set) var replacementRequired: PracticeSyncBinding?
     public private(set) var initiatingReplacement = false
+    public private(set) var initiatingStartOver = false
 
     @ObservationIgnored private let onEvent: @MainActor (PracticeSyncEngineEvent) -> Void
     private let deployment: PracticeSyncDeployment
@@ -101,16 +102,21 @@ public final class DevelopmentPracticeSyncSession {
             verified = try await verifiedAccount(using: transport)
         } catch {
             try checkAccountLookup(requested, before: before)
-            if DevelopmentPracticeSyncIdentity.permitsOfflineAccess(after: error),
-               let cached = DevelopmentPracticeSyncIdentity.cachedAccount(from: cachedIdentity ?? access?.cachedIdentity,
-                                                                          matching: before),
-               matchesDeployment(cached) {
-                let result = try remember(cached, identity: before, canSync: false, cache: cachedIdentity ?? access?.cachedIdentity)
+            let cache = cachedIdentity ?? access?.cachedIdentity
+            do {
+                guard let cached = try await DevelopmentPracticeSyncIdentity.offlineAccount(
+                    after: error, from: cache, matching: before, currentUser: transport.currentUserAccount
+                ) else { throw error }
+                try Task.checkCancellation()
+                try checkAccountLookup(requested, before: before)
+                let result = try remember(cached, identity: before, canSync: false, cache: cache)
                 show(.offline)
                 return result
+            } catch {
+                try checkAccountLookup(requested, before: before)
+                report(error)
+                throw error
             }
-            report(error)
-            throw error
         }
         try checkAccountLookup(requested, before: before)
         let cache = DevelopmentPracticeSyncIdentity.cache(verified, identity: before)
@@ -119,6 +125,22 @@ public final class DevelopmentPracticeSyncSession {
 
     public func verifyLocalAccess(_ request: DevelopmentPracticeSyncAccess) throws {
         _ = try verify(request)
+    }
+
+    /// Archived work can contain private notes from an earlier generation.
+    public func verifyPreservedWorkAccess(in store: PracticeStore, binding: PracticeSyncBinding,
+                                          access request: DevelopmentPracticeSyncAccess) async throws {
+        try beginCommand()
+        defer { isBusy = false }
+        do {
+            guard canPresentLocalReview(in: store, binding: binding, access: request) else { throw PracticeSyncError.headChanged }
+            try await verifyOnline(request, using: developmentTransport())
+            try Task.checkCancellation()
+            guard canPresentLocalReview(in: store, binding: binding, access: request) else { throw PracticeSyncError.headChanged }
+        } catch {
+            report(error)
+            throw error
+        }
     }
 
     /// Check a read-only presentation without changing the session from a view update.
@@ -167,10 +189,11 @@ public final class DevelopmentPracticeSyncSession {
         self.adapter = adapter
         pendingCount = pending
         let fence = try store.bookingSyncWriteFence(for: binding)
-        initiatingReplacement = try store.initiatingReplacementHold(for: binding) != nil
-        if !initiatingReplacement, let journal = try restoreJournal(for: binding, create: false) {
-            initiatingReplacement = try journal.restoreState(for: binding.account, practiceID: binding.practiceID).attempt != nil
-        }
+        let hold = try store.initiatingReplacementHold(for: binding)
+        let journal = try restoreJournal(for: binding, create: false)?
+            .restoreState(for: binding.account, practiceID: binding.practiceID)
+        initiatingReplacement = hold != nil || journal?.attempt != nil
+        initiatingStartOver = journal?.startOverTarget != nil
         editsPaused = fence?.isRestorePending == true || initiatingReplacement
         replacementRequired = fence?.replacementBinding
         refreshHeldChanges()
@@ -303,13 +326,62 @@ public final class DevelopmentPracticeSyncSession {
         if let hold { try store.releaseInitiatingReplacementHold(for: source, claim: hold.claim, authenticatedHead: confirmed) }
     }
 
-    private func restoreJournal(for source: PracticeSyncBinding, create: Bool) throws -> PracticeSyncRestoreLocalJournal? {
+    public func reviewRecovery(_ revision: PracticeSyncHeadRevision, access: DevelopmentPracticeSyncAccess)
+        async throws -> PracticeSyncRecoveryReview {
+        try await withRecoveryExecutor(for: revision, access: access) { try await $0.reviewRecovery(revision) }
+    }
+
+    public func resolveRecovery(_ review: PracticeSyncRecoveryReview, action: PracticeSyncRecoveryReview.Action,
+                                access: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
+        try await withRecoveryExecutor(for: review.revision, access: access) {
+            try await $0.resolveRecovery(review, action: action)
+        }
+    }
+
+    private func withRecoveryExecutor<Result: Sendable>(for revision: PracticeSyncHeadRevision,
+        access request: DevelopmentPracticeSyncAccess,
+        perform: (PracticeSyncRestoreExecutor) async throws -> Result) async throws -> Result {
+        try beginCommand()
+        defer { isBusy = false }
+        do {
+            guard binding == nil, try verify(request).canSync else { throw PracticeSyncRestoreError.actionUnavailable }
+            _ = try DevelopmentPracticeCloudHead(revision, for: request.account)
+            let attempt: PracticeSyncHead.Attempt
+            switch revision.head.phase {
+            case .staging(let value), .cutover(let value): attempt = value
+            default: throw PracticeSyncError.headChanged
+            }
+            guard let prior = attempt.prior else { throw PracticeSyncError.initializationInProgress }
+            let transport = try developmentTransport()
+            try await verifyOnline(request, using: transport)
+            let source = PracticeSyncBinding(account: request.account, practiceID: revision.head.practiceID, generation: prior)
+            // Never take ownership of another device's source or reuse a local claim.
+            guard let journal = try restoreJournal(for: source, create: true, recovery: attempt.id)
+            else { throw PracticeSyncRestoreError.recoveryRequired }
+            let executor = PracticeSyncRestoreExecutor(transport: transport, store: journal,
+                observeAuthenticatedHead: { [weak self] _ in
+                    guard let self else { throw CancellationError() }
+                    try Task.checkCancellation()
+                    try await self.verifyLocalAccess(request)
+                })
+            let result = try await perform(executor)
+            _ = try verify(request)
+            return result
+        } catch {
+            report(error)
+            throw error
+        }
+    }
+
+    private func restoreJournal(for source: PracticeSyncBinding, create: Bool,
+                                recovery: UUID? = nil) throws -> PracticeSyncRestoreLocalJournal? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         let scope = try SHA256.hash(data: encoder.encode(source)).map { String(format: "%02x", $0) }.joined()
         let path = deployment.environment == .production ? "SlotIt/Cloud/RestoreJournal" : "SlotIt/Verification/DevelopmentSync/RestoreJournal"
         let directory = URL.applicationSupportDirectory.appending(path: path, directoryHint: .isDirectory)
-        let url = directory.appending(path: scope + ".sqlite", directoryHint: .notDirectory)
+        let suffix = recovery.map { "-recovery-" + $0.uuidString } ?? ""
+        let url = directory.appending(path: scope + suffix + ".sqlite", directoryHint: .notDirectory)
         if create {
             var attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
             #if os(iOS)
@@ -417,24 +489,6 @@ public final class DevelopmentPracticeSyncSession {
     }
 
     #if os(macOS)
-    /// Enroll the exact local revision chosen in the isolated Mac trial.
-    public func sharePendingSessionPricing(_ reviewed: PracticeSyncOperation, in store: PracticeStore,
-                                           access request: DevelopmentPracticeSyncAccess) async throws {
-        try beginCommand()
-        defer { isBusy = false }
-        guard let binding, try verify(request).canSync,
-              canPresentLocalReview(in: store, binding: binding, access: request)
-        else { throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired }
-        let transport = try developmentTransport()
-        let download = try await PracticeSyncDownloader(transport: transport)
-            .download(account: request.account, expectedPracticeID: binding.practiceID)
-        _ = try verify(request)
-        try Task.checkCancellation()
-        guard download.binding == binding, canPresentLocalReview(in: store, binding: binding, access: request)
-        else { throw PracticeSyncError.headChanged }
-        try store.adoptPendingSessionPricingRevision(reviewed, from: download)
-    }
-
     /// Call only from the explicit first-publication action on a fake Mac practice.
     public func publishFirstPractice(_ store: PracticeStore, access request: DevelopmentPracticeSyncAccess) async throws -> PracticeSyncBinding {
         try await publishFirstPractice(from: store, access: request)
@@ -658,6 +712,7 @@ public final class DevelopmentPracticeSyncSession {
             editsPaused = false
             replacementRequired = nil
             initiatingReplacement = false
+            initiatingStartOver = false
         }
         let previous = engine
         engine = nil

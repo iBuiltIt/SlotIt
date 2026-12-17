@@ -40,6 +40,26 @@ import Testing
     #expect(try practice.ledgerCounts() == [1, 1])
 }
 
+@Test func sessionPricingLimitsNewEditsButCanReplayAndUndoLargerHistoricalGroups() throws {
+    let practice = LedgerPractice()
+    let store = try practice.open()
+    let plan = SessionPricing.Plan(name: "Example", prices: [.init(duration: 60, people: 101, cents: 12000)])
+    let old = SessionPricing(durations: [60], maximumPeople: 101, plans: [plan], defaultPlanID: plan.id)
+    #expect(throws: SessionPricingError.invalidCapacity) {
+        try store.saveSessionPricing(old, expectedRevisionID: nil)
+    }
+    #expect(try practice.ledgerCounts() == [0, 0])
+    let revision = LedgerEntry(clientID: nil, recordedAt: .now, fact: .billing(.init(change: .sessionPricing(old))))
+    try store.replayLedgerEntries([revision])
+    #expect(try practice.open().sessionPricing().settings == old)
+    let reduced = SessionPricing(durations: [60], maximumPeople: 100,
+                                 plans: [.init(id: plan.id, name: plan.name)], defaultPlanID: plan.id)
+    let edit = try store.editSessionPricing(reduced, expectedRevisionID: revision.id)
+    #expect(try practice.open().sessionPricing().settings == reduced)
+    _ = try store.restoreSessionPricing(edit.before, ifCurrent: edit.after, originalEdit: edit)
+    #expect(try practice.open().sessionPricing().settings == old)
+}
+
 @Test func sessionPricingAndOutboxSaveTogetherAndAStaleEditorCannotOverwrite() throws {
     let practice = LedgerPractice()
     let store = try practice.open()
@@ -274,7 +294,7 @@ import Testing
     }.count == 2)
 }
 
-@Test func menuCorrectionsApplyTheDisplayedChangeAndPreserveHistory() throws {
+@Test func attendanceCorrectionsApplyThePreviewedChangeAndPreserveHistory() throws {
     let practice = LedgerPractice()
     let store = try practice.open()
     let client = try store.addClient(name: "Jamie Example")
@@ -286,7 +306,7 @@ import Testing
     func save(_ preview: AttendanceCorrectionPreview, id: UUID = UUID(),
               expectedImpact: AttendanceImpact? = nil) throws {
         try store.correctAttendance(appointmentID: visit.id, expectedHeads: preview.outcomeHeads,
-                                    replacement: preview.replacement, note: "Corrected from the visit menu",
+                                    replacement: preview.replacement, note: "Corrected attendance",
                                     expectedBookingHeads: preview.bookingHeads,
                                     expectedImpact: expectedImpact ?? preview.impact, id: id)
     }
@@ -332,7 +352,7 @@ import Testing
         return nil
     }
     #expect(outcomes.count == 4)
-    #expect(outcomes.filter { $0.note == "Corrected from the visit menu" && $0.predecessors.count == 1 }.count == 3)
+    #expect(outcomes.filter { $0.note == "Corrected attendance" && $0.predecessors.count == 1 }.count == 3)
     #expect(try practice.ledgerCounts() == [5, 5])
 }
 
@@ -917,7 +937,7 @@ import Testing
     let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID, at: try practice.time(540))
     #expect(try store.groupAttendanceReviews()[visit.id]?.decision == nil)
 
-    try store.saveAttendanceRoster(for: visit, present: [jack.id, karen.id], guests: 0, recording: true)
+    try store.saveAttendanceRoster(.record([jack.id, karen.id], guests: 0), in: store.attendanceRosterSession(for: visit))
     #expect(try store.groupAttendanceReviews()[visit.id]?.decision?.attendeeIDs == [jack.id, karen.id])
 }
 
@@ -930,7 +950,7 @@ import Testing
     try store.recordAttendance(AttendanceInput(.attended), appointmentID: visit.id)
     #expect(try store.sessionBalance(for: stefan.id).usedQuarterUnits == 4)
 
-    try store.saveAttendanceRoster(for: visit, present: [jack.id], guests: 0, recording: true)
+    try store.saveAttendanceRoster(.record([jack.id], guests: 0), in: store.attendanceRosterSession(for: visit))
     let review = try #require(try store.groupAttendanceReviews()[visit.id])
     #expect(review.decision?.attendeeIDs == [jack.id])
     #expect(review.decision?.needsPayment == true)
@@ -938,7 +958,7 @@ import Testing
     let replaced = try store.sessionBalance(for: stefan.id).usedQuarterUnits
     #expect(replaced == 0)
 
-    try store.saveAttendanceRoster(for: visit, present: [], guests: 0, recording: false)
+    try store.saveAttendanceRoster(.clear, in: store.attendanceRosterSession(for: visit))
     #expect(try store.groupAttendanceReviews()[visit.id]?.decision == nil)
     #expect(try store.sessionBalance(for: stefan.id).usedQuarterUnits == 0)
 }
@@ -1010,6 +1030,80 @@ private struct SoloReceiptFixture {
                                        planID: plan.id, planName: plan.name, suggestedPrice: 10_000,
                                        overrides: .init(sessionPrice: 9_000)))
     }
+}
+
+@Test func aFailedVisitApplicationRetriesOnlyTheChargeAndKeepsOneReceipt() throws {
+    let f = try SoloReceiptFixture()
+    try f.store.recordAttendance(.init(.attended), appointmentID: f.booking.id)
+    let due = try #require(f.store.reviewVisitPayment(for: f.booking).first)
+    let db = try DatabaseQueue(path: f.practice.database.path)
+    func interrupt() throws {
+        try db.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_visit BEFORE INSERT ON ledger_outbox
+                BEGIN SELECT RAISE(ABORT, 'test interruption'); END;
+                """)
+        }
+    }
+    func resume() throws {
+        try db.write { try $0.execute(sql: "DROP TRIGGER interrupt_visit") }
+    }
+    func buy() throws {
+        _ = try f.store.recordPackagePurchase(f.receipt, for: due.account, id: f.receiptID, forVisit: due)
+    }
+    let before = try f.practice.ledgerCounts()
+    try interrupt()
+    #expect(throws: DatabaseError.self) { try buy() }
+    #expect(try f.practice.ledgerCounts() == before)
+    try resume()
+    try buy()
+    let purchased = try f.practice.ledgerCounts()
+    let line = try #require(f.store.reviewVisitPayment(for: f.booking).first)
+    #expect(!line.canRecordPurchase && line.available == f.pair)
+    guard case .solo(let preview) = line.settlement else {
+        Issue.record("Expected to be able to apply the purchased session")
+        return
+    }
+    let application = UUID()
+    func apply() throws {
+        try f.store.correctAttendance(appointmentID: f.booking.id, expectedHeads: preview.outcomeHeads,
+            replacement: preview.replacement, note: "Applied prepaid session", expectedBookingHeads: preview.bookingHeads,
+            expectedImpact: preview.impact, id: application)
+    }
+    try interrupt()
+    #expect(throws: DatabaseError.self) { try apply() }
+    #expect(try f.practice.ledgerCounts() == purchased)
+    try resume()
+    try buy()
+    let reopened = try f.practice.open()
+    let unpaid = try #require(reopened.reviewVisitPayment(for: f.booking).first)
+    #expect(unpaid.status == .needsPayment && unpaid.available == f.pair && !unpaid.canRecordPurchase)
+    #expect(throws: VisitDropInPaymentError.reviewChanged) {
+        try reopened.recordPackagePurchase(f.receipt, for: due.account, forVisit: due)
+    }
+    try apply()
+    try apply()
+    #expect(try f.practice.ledgerCounts() == before.map { $0 + 2 })
+    #expect(try reopened.reviewVisitPayment(for: f.booking).first?.status == .covered)
+    #expect(try reopened.soloPackages(clientID: f.booking.client.id).balances == [f.pair: 1])
+}
+
+@Test func anOpenPurchaseDoesNotFollowAnAttendanceRewriteWithTheSameTerms() throws {
+    let f = try SoloReceiptFixture()
+    try f.store.recordAttendance(.init(.attended), appointmentID: f.booking.id)
+    let due = try #require(f.store.reviewVisitPayment(for: f.booking).first)
+    let other = try f.practice.open()
+    let review = try other.attendanceReview(appointmentID: f.booking.id)
+    try other.correctAttendance(appointmentID: f.booking.id, expectedHeads: review.headIDs,
+                                replacement: nil, note: "Clear attendance")
+    try other.recordAttendance(.init(.attended), appointmentID: f.booking.id)
+    let current = try #require(other.reviewVisitPayment(for: f.booking).first)
+    #expect(current.canRecordPurchase && !current.matchesReview(due))
+    let before = try f.practice.ledgerCounts()
+    #expect(throws: VisitDropInPaymentError.reviewChanged) {
+        try f.store.recordPackagePurchase(f.receipt, for: due.account, forVisit: due)
+    }
+    #expect(try f.practice.ledgerCounts() == before)
 }
 
 @Test(arguments: [true, false], [true, false])
@@ -1875,4 +1969,258 @@ func refundResolutionWaitsForTheCreditThatAuthorizedIt(reverseCharge: Bool, lega
     try other.replayLedgerEntries(history.filter { $0.id == reversal })
     #expect(try other.refundState(purchaseID: receipt) == store.refundState(purchaseID: receipt))
     #expect(try other.sessionBalance(for: client.id) == SessionBalance(purchased: 1, refunded: 1, usedQuarterUnits: 0))
+}
+
+@Suite struct AttendanceRosterTests {
+    @Test func separateDropInAndGuestUseTheReviewedCreditsForThisVisitOnly() throws {
+        let f = try SoloReceiptFixture()
+        let store = f.store
+        try f.buy()
+        let host = f.booking.client.id
+        let sam = try store.addClient(name: "Sam Example").id
+        let offer = try store.packagePurchaseOffer(for: .personal(sam))
+        let receipt = try #require(offer.quote(f.single, sessions: 3, date: f.practice.date))
+        _ = try store.recordPackagePurchase(receipt, for: .personal(sam), id: UUID())
+        let plan = try store.reviewPlannedAttendees(for: .booking(f.booking))
+        try store.savePlannedAttendees([], oneTimeDropIns: [
+            .init(person: .client(sam), usesOwnSessions: true), .init(person: .guest)
+        ], review: plan, id: UUID())
+        let before = try f.practice.ledgerCounts()
+        let opened = try store.attendanceRosterSession(for: f.booking)
+        let split = AttendanceRosterDraft.record([host, sam], guests: 1, separate: [sam])
+        let preview = try store.attendanceRosterSession(for: f.booking, reviewing: split, ifCurrent: opened)
+        #expect(preview.matchingCredit[host]?.headcount == 2)
+        #expect(preview.matchingCredit[host]?.quarterUnits == 8)
+        #expect(preview.matchingCredit[sam]?.quarterUnits == 12)
+        #expect(try f.practice.ledgerCounts() == before)
+        try store.saveAttendanceRoster(split, in: preview)
+        let saved = try store.attendanceRosterSession(for: f.booking)
+        #expect(saved.saved == preview.proposed)
+        #expect(try store.soloPackages(clientID: host).balances == [f.pair: 1])
+        #expect(try store.soloPackages(clientID: sam).balances == [f.single: 2])
+
+        let together = AttendanceRosterDraft.record([host, sam], guests: 0, separate: [])
+        let change = try store.attendanceRosterSession(for: f.booking, reviewing: together, ifCurrent: saved)
+        #expect(change.matchingCredit[host]?.quarterUnits == 8)
+        try store.saveAttendanceRoster(together, in: change)
+        let reopened = try store.attendanceRosterSession(for: f.booking)
+        #expect(reopened.dropIns == opened.dropIns)
+        guard case .shared(let decision) = reopened.saved else { Issue.record("Missing attendance"); return }
+        #expect(decision.attendeeIDs == [host, sam])
+        #expect((decision.guestCount ?? 0) == 0)
+        #expect(decision.attendeePayments[sam] == nil)
+        #expect(try store.soloPackages(clientID: host).balances == [f.pair: 1])
+        #expect(try store.soloPackages(clientID: sam).balances == [f.single: 3])
+    }
+
+    @Test func noShowWaitsUntilStartEvenWithPlannedAttendees() throws {
+        let f = try SoloReceiptFixture()
+        let store = try f.practice.open(on: f.practice.date, minute: 525)
+        let plan = try store.reviewPlannedAttendees(for: .booking(f.booking))
+        try store.savePlannedAttendees([], oneTimeDropIns: [.init(person: .guest)], review: plan, id: UUID())
+        let opened = try store.attendanceRosterSession(for: f.booking)
+        let empty = AttendanceRosterDraft.record([], guests: 0)
+        let before = try f.practice.ledgerCounts()
+        #expect(throws: AttendanceError.noShowBeforeStart) {
+            try store.attendanceRosterSession(for: f.booking, reviewing: empty, ifCurrent: opened)
+        }
+        #expect(throws: AttendanceError.noShowBeforeStart) { try store.saveAttendanceRoster(empty, in: opened) }
+        #expect(try f.practice.ledgerCounts() == before)
+        #expect(try store.attendanceRosterSession(for: f.booking).saved == .unrecorded)
+        let started = try f.practice.open(on: f.practice.date, minute: 540)
+        try started.saveAttendanceRoster(empty, in: opened)
+        #expect(try f.practice.ledgerCounts() == before.map { $0 + 1 })
+        let saved = try #require(started.groupAttendanceReviews()[f.booking.id]?.decision)
+        #expect(saved.attendeeIDs.isEmpty && (saved.guestCount ?? 0) == 0)
+    }
+
+    @Test func paymentTrackingOffLeavesTheRosterFreeOfCharges() throws {
+        let f = try SoloReceiptFixture()
+        try f.buy()
+        try f.store.setTracksPayments(false)
+        let draft = AttendanceRosterDraft.record([f.booking.client.id], guests: 1, separate: [])
+        let preview = try f.store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        #expect(preview.matchingCredit.isEmpty)
+        try f.store.saveAttendanceRoster(draft, in: preview)
+        #expect(try f.store.soloPackages(clientID: f.booking.client.id).balances == [f.pair: 2])
+        guard case .shared(let saved) = preview.proposed else { Issue.record("Missing attendance"); return }
+        #expect(saved.wasRecordedWithPaymentsOff)
+    }
+
+    @Test func plannedAbsenceAndNoChargeDropInDoNotIncreaseGroupCharge() throws {
+        let f = try SoloReceiptFixture()
+        let store = f.store
+        let host = f.booking.client.id
+        let away = try store.addClient(name: "Blair Example").id
+        let free = try store.addClientProfile(name: "Robin Example", details: .init(noCharge: true)).client.id
+        let group = try store.createClientGroup(memberIDs: [host, away],
+            defaults: GroupDefaults(planID: f.plan.id, duration: 60))
+        let visit = try store.book(groupID: group.id, expectedRevisionID: group.revisionID,
+                                   at: f.practice.time(600, duration: 60))
+        let plan = try store.reviewPlannedAttendees(for: .booking(visit))
+        try store.savePlannedAttendees([.client(away)], oneTimeDropIns: [.init(person: .client(free))],
+                                       review: plan, id: UUID())
+        let draft = AttendanceRosterDraft.record([host, free], guests: 0, separate: [])
+        let preview = try store.attendanceRosterSession(for: visit, reviewing: draft)
+        #expect(preview.away == [.client(away)])
+        #expect(preview.matchingCredit[free] == nil)
+        #expect(preview.matchingCredit[host]?.headcount == 1)
+        #expect(preview.matchingCredit[host]?.quarterUnits == 0)
+        try store.saveAttendanceRoster(draft, in: preview)
+        let result = try #require(store.groupAttendanceReviews()[visit.id]?.decision)
+        #expect(result.attendeeIDs == [host, free])
+        #expect(result.attendeePayments[free] == .noCharge)
+        #expect(result.needsPayment)
+    }
+
+    @Test(arguments: [true, false], [true, false])
+    func staleCorrectionCannotSpendOrReturnCredit(clear: Bool, receivedFromPeer: Bool) throws {
+        let f = try SoloReceiptFixture()
+        let store = f.store
+        let visit = f.booking
+        let host = visit.client.id
+        let other = try store.addClient(name: "Robin Example")
+        for shape in [f.single, f.pair] {
+            let offer = try store.packagePurchaseOffer(for: .personal(host))
+            let receipt = try #require(offer.quote(shape, sessions: 4, date: f.practice.date))
+            _ = try store.recordPackagePurchase(receipt, for: .personal(host), id: UUID())
+        }
+        let one = AttendanceRosterDraft.record([host], guests: 0)
+        let two = AttendanceRosterDraft.record([host, other.id], guests: 0)
+        try store.saveAttendanceRoster(one, in: store.attendanceRosterSession(for: visit))
+        let old = try store.attendanceRosterSession(for: visit)
+        #expect(try store.soloPackages(clientID: host).balances == [f.single: 3, f.pair: 4])
+        if receivedFromPeer {
+            let oldLedgerIDs = Set(try store.ledgerHistory().map(\.id))
+            let peer = try f.practice.peer()
+            let writer = try peer.open()
+            try writer.saveAttendanceRoster(two, in: writer.attendanceRosterSession(for: visit))
+            let incoming = try writer.ledgerHistory().filter { !oldLedgerIDs.contains($0.id) }
+            try store.replayLedgerEntries(incoming)
+            try store.replayLedgerEntries(incoming)
+        } else {
+            let writer = try f.practice.open()
+            try writer.saveAttendanceRoster(two, in: writer.attendanceRosterSession(for: visit))
+        }
+
+        let before = try store.ledgerHistory()
+        let counts = try f.practice.ledgerCounts()
+        let draft = clear ? AttendanceRosterDraft.clear : one
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: old) }
+        let review = try store.attendanceRosterSession(for: visit, reviewing: draft)
+        guard case .shared(let current) = review.saved else { Issue.record("Expected shared attendance"); return }
+        #expect(current.attendeeIDs == [host, other.id])
+        #expect(current.purchaseID.flatMap { review.packages[$0] } == f.pair)
+        if clear {
+            #expect(review.proposed == .unrecorded)
+        } else {
+            guard case .shared(let proposed) = review.proposed else { Issue.record("Expected a solo charge"); return }
+            #expect(proposed.purchaseID.flatMap { review.packages[$0] } == f.single)
+        }
+        #expect(try store.ledgerHistory() == before)
+        #expect(try f.practice.ledgerCounts() == counts)
+        #expect(try store.soloPackages(clientID: host).balances == [f.single: 4, f.pair: 3])
+        try store.saveAttendanceRoster(draft, in: review)
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: review) }
+        #expect(try f.practice.ledgerCounts() == counts.map { $0 + 1 })
+        #expect(try store.soloPackages(clientID: host).balances == [f.single: clear ? 4 : 3, f.pair: 4])
+    }
+
+    @Test func samePeopleWithADifferentPayerInvalidateTheComparison() throws {
+        let f = try SoloReceiptFixture()
+        try f.buy()
+        let store = f.store
+        let guest = try store.addClient(name: "Robin Example")
+        let people = Set([f.booking.client.id, guest.id])
+        let draft = AttendanceRosterDraft.record(people, guests: 0)
+        try store.saveAttendanceRoster(draft, in: store.attendanceRosterSession(for: f.booking))
+        let previous = try store.attendanceRosterSession(for: f.booking, reviewing: .clear)
+        let session = try store.groupAttendanceSession(for: f.booking)
+        let change = try store.previewGroupAttendance(people, selfChargingDropIns: [guest.id], in: session)
+        _ = try store.saveGroupAttendance(change, in: session)
+        let counts = try f.practice.ledgerCounts()
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(.clear, in: previous) }
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: previous) }
+        let review = try store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        guard case .shared(let proposed) = review.proposed else { Issue.record("Missing comparison"); return }
+        #expect(proposed.attendeePayments[guest.id] == .needsPayment)
+        #expect(try f.practice.ledgerCounts() == counts)
+    }
+
+    @Test func unrecordedVisitRemembersSoloRevisionsEvenAfterClear() throws {
+        let f = try SoloReceiptFixture()
+        let store = f.store
+        let first = try store.attendanceRosterSession(for: f.booking)
+        let draft = AttendanceRosterDraft.record([f.booking.client.id], guests: 1)
+        try store.recordAttendance(.init(.attended), appointmentID: f.booking.id)
+        let second = try store.attendanceRosterSession(for: f.booking)
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: first) }
+        try store.saveAttendanceRoster(.clear, in: second)
+        let counts = try f.practice.ledgerCounts()
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: first) }
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(.clear, in: second) }
+        #expect(try f.practice.ledgerCounts() == counts)
+    }
+
+    @Test func interruptedSoloReplacementReturnsNoCreditUntilRetry() throws {
+        let f = try SoloReceiptFixture()
+        try f.buy()
+        let store = f.store
+        let host = f.booking.client.id
+        let draft = AttendanceRosterDraft.record([host], guests: 1)
+        try store.recordAttendance(.init(.attended), appointmentID: f.booking.id)
+        let review = try store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        let before = try f.practice.ledgerCounts()
+        let ledger = try store.ledgerHistory()
+        let queue = try DatabaseQueue(path: f.practice.database.path)
+        try queue.write { db in
+            try db.execute(sql: """
+                CREATE TRIGGER fail_second_write BEFORE INSERT ON ledger_outbox
+                WHEN (SELECT COUNT(*) FROM ledger_outbox) > \(before[1])
+                BEGIN SELECT RAISE(ABORT, 'interrupt replacement'); END
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try store.saveAttendanceRoster(draft, in: review) }
+        #expect(try f.practice.ledgerCounts() == before)
+        #expect(try store.ledgerHistory() == ledger)
+        #expect(try store.soloPackages(clientID: host).balances == [f.pair: 1])
+        try queue.write { try $0.execute(sql: "DROP TRIGGER fail_second_write") }
+        try store.saveAttendanceRoster(draft, in: review)
+        #expect(try store.attendanceRosterSession(for: f.booking).saved == review.proposed)
+        #expect(try store.soloPackages(clientID: host).balances == [f.pair: 1])
+        #expect(try f.practice.ledgerCounts() == before.map { $0 + 2 })
+    }
+
+    @Test func aDifferentChargeAfterComparisonRequiresAnotherReview() throws {
+        let f = try SoloReceiptFixture()
+        let draft = AttendanceRosterDraft.record([f.booking.client.id], guests: 1)
+        let comparison = try f.store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        try f.buy()
+        let counts = try f.practice.ledgerCounts()
+        #expect(throws: AttendanceError.outcomeChanged) { try f.store.saveAttendanceRoster(draft, in: comparison) }
+        #expect(try f.practice.ledgerCounts() == counts)
+        let updated = try f.store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        #expect(comparison.proposed != updated.proposed)
+        try f.store.saveAttendanceRoster(draft, in: updated)
+        #expect(try f.store.soloPackages(clientID: f.booking.client.id).balances == [f.pair: 1])
+    }
+
+    @Test func planAndBookingRevisionsMatterButUnrelatedEditsDoNot() throws {
+        let f = try SoloReceiptFixture()
+        let store = f.store
+        let draft = AttendanceRosterDraft.record([f.booking.client.id], guests: 0)
+        let first = try store.attendanceRosterSession(for: f.booking)
+        let plan = try store.reviewPlannedAttendees(for: .booking(f.booking))
+        try store.savePlannedAttendees([], oneTimeDropIns: [.init(person: .guest)], review: plan, id: UUID())
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: first) }
+        let comparison = try store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        #expect(comparison.dropIns.count == 1)
+        try store.move(appointmentID: f.booking.id, to: f.practice.time(600, duration: 60))
+        try store.move(appointmentID: f.booking.id, to: f.booking.time)
+        #expect(throws: AttendanceError.outcomeChanged) { try store.saveAttendanceRoster(draft, in: comparison) }
+        let latest = try store.attendanceRosterSession(for: f.booking, reviewing: draft)
+        _ = try store.addClient(name: "Unrelated Example")
+        try store.saveAttendanceRoster(draft, in: latest)
+        #expect(try store.attendanceRosterSession(for: f.booking).saved == latest.proposed)
+    }
 }

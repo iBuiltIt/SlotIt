@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 @MainActor
 struct MacPracticeReplacementPreview: View {
-    let store: PracticeStore?
+    let workspace: MacDevelopmentPracticeAdoption.Opened?
     let binding: PracticeSyncBinding
     let verifyAccess: @MainActor () throws -> Void
     var onReplace: (@MainActor (PracticeReplacementPreparation, Bool) async throws -> Void)?
@@ -20,6 +20,10 @@ struct MacPracticeReplacementPreview: View {
     @State private var replacing = false
     @State private var replacementFailed = false
     @State private var discardUnsent = false
+    @State private var progress: String?
+    @State private var fileTask: Task<Void, Never>?
+
+    private var busy: Bool { replacing || fileTask != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -41,7 +45,7 @@ struct MacPracticeReplacementPreview: View {
                         Divider().padding(.vertical, 4)
                         Text("This backup replaces your current SlotIt data on every device. Your other devices open the restored data when they reconnect.")
                         Toggle("Discard unsent changes and drafts from before this restore", isOn: $discardUnsent)
-                            .disabled(replacing || replacementFailed)
+                            .disabled(busy || replacementFailed)
                         if discardUnsent {
                             Text("Each device permanently discards its old unsent changes when it opens the restored data. This backup can’t contain changes that never left that device.")
                         } else {
@@ -63,7 +67,9 @@ struct MacPracticeReplacementPreview: View {
                 Label(errorMessage, systemImage: "exclamationmark.triangle")
                     .accessibilityIdentifier("development.replacement-error")
             }
-            if replacing {
+            if let progress {
+                ProgressView(progress)
+            } else if replacing {
                 ProgressView("Replacing your data…")
                     .accessibilityIdentifier("development.replacement-progress")
             }
@@ -72,7 +78,8 @@ struct MacPracticeReplacementPreview: View {
         }
         .padding(20)
         .frame(width: 560)
-        .interactiveDismissDisabled(replacing)
+        .interactiveDismissDisabled(busy)
+        .onDisappear { fileTask?.cancel() }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { result in
             switch result {
             case .success(let url): readBackup(url)
@@ -106,10 +113,10 @@ struct MacPracticeReplacementPreview: View {
                 .accessibilityIdentifier("development.replacement-confirm")
             }
         }
-        .disabled(replacing)
-        if reviewed != nil, store != nil {
+        .disabled(busy)
+        if reviewed != nil, workspace != nil {
             Button("Back Up Current Data…", action: exportCurrentPractice)
-                .disabled(replacing)
+                .disabled(busy)
         }
     }
 
@@ -161,30 +168,42 @@ struct MacPracticeReplacementPreview: View {
     }
 
     private func readBackup(_ url: URL) {
+        guard !busy else { return }
         file = url
         reviewed = nil
         errorMessage = nil
         replacementFailed = false
-        do {
-            try verifySelection()
-            let preparation = try Self.readVerifiedBackup(url, store: store, binding: binding)
-            try verifySelection()
-            reviewed = preparation
-        } catch {
-            errorMessage = message(for: error, fallback: "SlotIt couldn’t read the backup. Check that the file is available and try again.")
+        progress = "Checking this backup…"
+        fileTask = Task {
+            defer { fileTask = nil; progress = nil }
+            do {
+                try verifySelection()
+                let preparation = try await Self.readVerifiedBackup(url, reader: workspace?.reader, binding: binding)
+                try Task.checkCancellation()
+                try verifySelection()
+                reviewed = preparation
+            } catch {
+                if !Task.isCancelled {
+                    errorMessage = message(for: error, fallback: "SlotIt couldn’t read the backup. Check the file and try again.")
+                }
+            }
         }
     }
 
-    static func readVerifiedBackup(_ url: URL, store: PracticeStore?,
-                                   binding: PracticeSyncBinding) throws -> PracticeReplacementPreparation {
-        try withFileAccess(to: url) {
-            if let store { return try store.preparePracticeReplacement(from: url, replacing: binding) }
-            return try PracticeStore.previewPracticeReplacement(from: url, replacing: binding)
+    @concurrent
+    private static func readVerifiedBackup(_ url: URL, reader: PracticeReader?,
+                                           binding: PracticeSyncBinding) async throws -> PracticeReplacementPreparation {
+        if let reader {
+            return try await reader.read { store in
+                try MacBackupFile.withAccess(to: url) { try store.preparePracticeReplacement(from: url, replacing: binding) }
+            }
         }
+        try Task.checkCancellation()
+        return try MacBackupFile.withAccess(to: url) { try PracticeStore.previewPracticeReplacement(from: url, replacing: binding) }
     }
 
     private func exportCurrentPractice() {
-        guard let store else { return }
+        guard !busy, let workspace else { return }
         do {
             try verifySelection()
             let panel = NSSavePanel()
@@ -199,9 +218,22 @@ struct MacPracticeReplacementPreview: View {
                 errorMessage = "Choose a different file to keep the selected backup available."
                 return
             }
-            let summary = try Self.withFileAccess(to: destination) { try store.exportBackup(to: destination) }
-            backupDate = summary.date
             errorMessage = nil
+            backupDate = nil
+            fileTask = Task {
+                defer { fileTask = nil; progress = nil }
+                do {
+                    let summary = try await MacBackupFile.save(to: destination, store: workspace.store,
+                                                              reader: workspace.reader, verifyAccess: verifySelection) {
+                        progress = $0
+                    }
+                    backupDate = summary.date
+                } catch {
+                    if !Task.isCancelled {
+                        errorMessage = message(for: error, fallback: "SlotIt couldn’t verify the backup of your current data. Choose a location and try again.")
+                    }
+                }
+            }
         } catch {
             errorMessage = message(for: error, fallback: "SlotIt couldn’t verify the backup of your current data. Choose a location and try again.")
         }
@@ -223,7 +255,7 @@ struct MacPracticeReplacementPreview: View {
     private func verifySelection() throws {
         try verifyAccess()
         guard DevelopmentSyncHost.deployment.matches(binding.account) else { throw PracticeSyncError.wrongAccount }
-        if let store, try store.syncInitializationStore.initializationState(for: binding.account).acceptedBinding != binding {
+        if let store = workspace?.store, try store.syncInitializationStore.initializationState(for: binding.account).acceptedBinding != binding {
             throw PracticeSyncError.headChanged
         }
     }
@@ -237,12 +269,6 @@ struct MacPracticeReplacementPreview: View {
         case let backupError as PracticeBackupError: backupError.errorDescription ?? fallback
         default: fallback
         }
-    }
-
-    private static func withFileAccess<Value>(to url: URL, _ work: () throws -> Value) rethrows -> Value {
-        let accessed = url.startAccessingSecurityScopedResource()
-        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-        return try work()
     }
 }
 #endif

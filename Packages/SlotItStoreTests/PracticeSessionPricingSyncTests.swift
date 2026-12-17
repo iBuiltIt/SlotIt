@@ -5,33 +5,15 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticeSessionPricingSyncTests {
-    @Test func adoptsOnlyTheReviewedPendingRevisionOutsideTheAuthenticatedBaseline() async throws {
+    @Test func ordinarySaveReleasesAProfileWaitingForItsPricingPlan() throws {
         let fixture = try Fixture()
         let source = fixture.author
         let binding = fixture.binding
         let price = fixture.pricing(cents: 8_800)
         let id = try source.saveSessionPricing(price, expectedRevisionID: nil)
-        // Recreate a revision from before ordinary pricing saves enrolled automatically.
-        try await source.db.write { try $0.execute(sql: "DELETE FROM practice_sync_received WHERE op_id = ?", arguments: [id]) }
-        let reviewed = try source.previewPendingSessionPricingRevision(id, for: binding)
-        #expect(try source.pendingSessionPricingSyncOperations(for: binding).isEmpty)
-
-        #expect(throws: PracticeSyncError.invalidBaseline) {
-            try source.adoptPendingSessionPricingRevision(reviewed, from: fixture.localDownload)
-        }
-        let verified = try await fixture.download()
-        let altered = Self.withExtension(fixture.entry(reviewed)).operation
-        #expect(throws: PracticeSyncError.sourceChanged) {
-            try source.adoptPendingSessionPricingRevision(altered, from: verified)
-        }
-        let occupied = try await fixture.download(later: [fixture.entry(reviewed)])
-        #expect(throws: PracticeSyncError.operationIdentityCollision) {
-            try source.adoptPendingSessionPricingRevision(reviewed, from: occupied)
-        }
-
-        let receipt = try source.adoptPendingSessionPricingRevision(reviewed, from: verified)
-        #expect(try source.adoptPendingSessionPricingRevision(reviewed, from: verified) == receipt)
-        #expect(try source.pendingSessionPricingSyncOperations(for: binding) == [receipt])
+        let pending = try source.pendingSessionPricingSyncOperations(for: binding)
+        let receipt = try #require(pending.first)
+        #expect(pending.map(\.operation.id) == [id])
         #expect(try source.pendingLedgerSyncOperations(for: binding).isEmpty)
         let changes = try source.pendingProfileSyncOperations(for: binding)
         #expect(changes.count == 1)
@@ -197,18 +179,6 @@ import Testing
             .init(binding: binding, baseline: baseline, laterOperations: [])
         }
 
-        func entry(_ operation: PracticeSyncOperation) -> PracticeSyncStoredOperation {
-            .init(operation: operation, address: binding.address(for: operation.id), isBaseline: false)
-        }
-
-        func download(later: [PracticeSyncStoredOperation] = []) async throws -> PracticeSyncDownload {
-            let contents = PracticeSyncZoneContents(manifest: .init(binding: binding), operations: baseline.operations.map {
-                .init(operation: $0, address: binding.address(for: $0.id), isBaseline: true)
-            } + later)
-            return try await PracticeSyncDownloader(transport: ReadOnlyTransport(binding: binding, zone: contents))
-                .download(account: binding.account, expectedPracticeID: binding.practiceID)
-        }
-
         func pricing(cents: Int) -> SessionPricing {
             .init(durations: [60], plans: [.init(id: planID, name: "Example Rates", prices: [.init(duration: 60, people: 1, cents: cents)])],
                   taxBasisPoints: 500, taxIncludedInPrice: false)
@@ -218,7 +188,10 @@ import Testing
             -> PracticeSyncStoredOperation {
             let saved = try store.editSessionPricing(settings, expectedRevisionID: revision)
             let id = try #require(saved.after.revisionID)
-            return entry(try store.previewPendingSessionPricingRevision(id, for: binding))
+            // A child is enrolled at save time but cannot be sent until its parent is acknowledged.
+            let enrolled = try store.db.read { try PracticeBookingSync.variants(for: id, in: $0) }
+            #expect(enrolled.count == 1)
+            return try #require(enrolled.first)
         }
 
         func receipt(_ settings: SessionPricing, parents: Set<UUID>) throws -> PracticeSyncStoredOperation {
@@ -227,34 +200,6 @@ import Testing
             let record = PracticeLedgerSyncWire.Record(entry: ledger, payload: try JSONEncoder().encode(ledger),
                                                         recordType: PracticeSessionPricingSync.recordType)
             return PracticeLedgerSyncWire.envelope(record, for: binding)
-        }
-    }
-
-    private struct ReadOnlyTransport: PracticeSyncInitializationTransport {
-        let binding: PracticeSyncBinding
-        let zone: PracticeSyncZoneContents
-        let attempt = UUID()
-
-        func verifiedAccount() async throws -> PracticeSyncAccount { binding.account }
-        func head(for account: PracticeSyncAccount) async throws -> PracticeSyncHeadRevision? {
-            guard account == binding.account else { throw PracticeSyncError.wrongAccount }
-            return .init(head: .init(account: account, practiceID: binding.practiceID, phase: .active(binding.generation),
-                                    highestAllocatedGeneration: binding.generation.number, latestDisposition: .published(attempt)),
-                         changeTag: "example")
-        }
-        func contents(of binding: PracticeSyncBinding) async throws -> PracticeSyncZoneContents? {
-            guard binding == self.binding else { throw PracticeSyncError.headChanged }
-            return zone
-        }
-        func saveHead(_ head: PracticeSyncHead, replacing revision: PracticeSyncHeadRevision?) async throws { try noWrite() }
-        func createStagingZone(_ binding: PracticeSyncBinding, under staging: PracticeSyncHeadRevision) async throws { try noWrite() }
-        func saveBaseline(_ baseline: PracticeSyncBaseline, in binding: PracticeSyncBinding, under staging: PracticeSyncHeadRevision)
-            async throws { try noWrite() }
-        func saveManifest(_ manifest: PracticeSyncManifest, under staging: PracticeSyncHeadRevision) async throws { try noWrite() }
-
-        private func noWrite() throws {
-            Issue.record("A verified pricing download attempted to write")
-            throw PracticeSyncError.headChanged
         }
     }
 }

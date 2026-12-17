@@ -81,15 +81,16 @@ struct DevelopmentCancellationOutcomeRecoverySyncTests {
         }
         let open = try fixture.restoreLocal(from: chooser.store, expectedRemainingSessions: charged ? 3 : 4)
         #expect(try open.attendanceReview(appointmentID: visit.id).hasActiveCancellation)
-        let menu = try #require(try chooser.store.attendanceCorrectionMenus(for: [visit.id])[visit.id]?.first)
-        let phone = try chooser.store.previewAttendanceCorrection(appointmentID: visit.id,
-                                                                  expectedHeads: [cancellationOutcome], replacement: nil)
-        #expect(menu.bookingHeads == [selected.id] && menu.outcomeHeads == [cancellationOutcome] && menu.impact == phone)
-        #expect(phone.previous == decision && phone.proposed == nil && phone.balanceChangeInQuarterUnits == (charged ? 4 : 0))
+        let moved = try #require(try chooser.store.appointments().first { $0.id == visit.id })
+        let clear = try #require(try chooser.store.previewAttendanceCorrections(for: moved, replacements: [nil]).first)
+        let impact = try chooser.store.previewAttendanceCorrection(appointmentID: visit.id,
+                                                                   expectedHeads: [cancellationOutcome], replacement: nil)
+        #expect(clear.bookingHeads == [selected.id] && clear.outcomeHeads == [cancellationOutcome] && clear.impact == impact)
+        #expect(impact.previous == decision && impact.proposed == nil && impact.balanceChangeInQuarterUnits == (charged ? 4 : 0))
         let clearID = UUID()
-        try chooser.store.correctAttendance(appointmentID: visit.id, expectedHeads: menu.outcomeHeads,
-            replacement: nil, note: "Cleared the cancellation outcome", expectedBookingHeads: menu.bookingHeads,
-            expectedImpact: clearOnMovingPeer ? menu.impact : phone, id: clearID)
+        try chooser.store.correctAttendance(appointmentID: visit.id, expectedHeads: clear.outcomeHeads,
+            replacement: nil, note: "Cleared the cancellation outcome", expectedBookingHeads: clear.bookingHeads,
+            expectedImpact: clear.impact, id: clearID)
         let clearing = try await fixture.pending(chooser)
         #expect(clearing.map(\.operation.id) == [clearID])
         guard case .outcome(let cleared) = try PracticeLedgerSyncWire.decode(#require(clearing.first)).entry.fact else {

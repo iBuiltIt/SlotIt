@@ -50,6 +50,14 @@
   intervals, including the interval the cancelling device saw. Independent
   one-offs remain distinct even when they overlap. Reject new saves into
   known holds. Preserve already saved overlapping bookings for review.
+- A standing occurrence with no valid start can be skipped using the
+  booking operation `skipMissingTime`. Its existing time fields carry
+  the occurrence date, practice zone, noon and the series duration.
+  Noon is a storage convention only. Validate against the original slot,
+  show the date without a time and hold only real alternatives during
+  a conflict. A move creates a dated visit at the chosen valid time.
+  Check replay, Undo, restore and backup with matching builds. Older
+  builds do not recognize this operation.
 - A first debit applies at most once per appointment and reason.
   Identical outcomes coalesce. Incompatible first outcomes, including
   attended against uncharged no-show, leave the debit pending review.
@@ -57,6 +65,12 @@
   Schedule and ledger reviews settle independently. If two visits claim
   the same last session, retain both outcomes and both funding histories.
   The losing claim becomes payment due. Preserve unrelated allocations.
+  For an ordinary choice, check a replacement receipt on the unpaid visit,
+  duplicate delivery and restore. The visit that kept the original charge
+  must still use it exactly once. The trial typed direct prepaid choice
+  preserves the two claims, choice and release as an exact set. Until
+  replay and backup support a later payment on that release, hold that
+  application in the original and restored workspaces.
 - Competing overage and drop-in payment actions preserve all collected
   amounts and exact receipts. Keep the original smaller debit on an
   already paid visit while holding one session from each eligible receipt
@@ -70,6 +84,10 @@
   the roster. Roster edits merge only when the combined roster satisfies
   the observed capacity and ownership constraints. Booked rosters and
   recorded payers stay intact.
+- Include pricing saved before connecting in the initial upload. Check
+  that a new device opens the same pricing revision and neither device
+  has a duplicate upload pending. In a connected practice, queue each
+  pricing revision in the same transaction as Save, Undo or Redo.
 - Pricing rates belong to a plan, currency, session length, and headcount.
   Review dependent rates with disputed dimensions or currency, and plan
   membership with a dependent default. Preserve unrelated tax, names,
@@ -91,9 +109,15 @@ One workspace syncs per Apple Account. First connection checks iCloud
 before publishing local data. When a different workspace exists, preserve
 both copies and let the owner choose. An iPhone-created local workspace
 can publish for a fresh Mac to open. A previously verified local copy
-is intended to stay editable during ordinary network loss or quota
-failure. Send only after verifying its account and generation. For the
-known Mac cold-launch gap, see [status](status.md).
+should stay editable during ordinary network loss or quota failure.
+Offline reopening requires the accepted local binding and proof of the
+same Apple Account. Match the saved iCloud Drive token when one was
+present. If Drive provided no token at either launch, a network failure
+may fall back to CloudKit's current user ID matching the previously
+verified account. A saved account alone cannot unlock the practice.
+Keep edits local until account and generation verification succeeds.
+Retry while the app is active and allow **Sync Now** after an offline
+launch. See [status](status.md) for device evidence.
 
 Sign-out hides the previous account's data. Separate stores, pending work,
 checkpoints, and late callbacks by verified account and generation.
@@ -139,8 +163,34 @@ Use explicit Replace for occupied connected workspaces. Connected
 restore currently requires a matching SlotIt data ID. Keep synced edits
 made after the backup out of the restored projection and keep obsolete
 unsent work separate for review. Discard of old work leaves new work
-alone. The Mac's backup can contain only its own saved copy and peer
-edits it has received.
+alone. A backup includes only the exporting device's saved copy and
+peer edits it has received.
+
+On either device, **Review Sync Issues → Preserved Work…** opens a
+read-only list of that device’s earlier unsent edits and drafts. Reverify
+the original Apple Account online and the selected local copy before
+review, export or discard. Show the original and requested times for
+a move when available, the visit and attendance choice, and the draft
+text. Count an edit saved in multiple delivery formats once. Keep
+unrecognized edits identifiable by their record ID.
+
+**Export as Text…** saves the reviewed list as UTF-8 for manual reference.
+Keep the archive after export, failure or cancellation. Never replay it.
+**Discard Preserved Work…** requires confirmation. Reject a changed
+selection or archive and remove only the exact reviewed rows in one
+transaction. Keep received evidence, file locations, history, current
+drafts and pending edits intact. Check interruption partway through
+discard, relaunch, and a subsequent sync of a newer edit.
+
+On iPhone, **Settings → Backup & Restore → Choose Backup to Restore**
+opens Files. Show the verified file's date and totals separately from
+the current iPhone's unsent edits and unfinished drafts. Offer **Back Up
+Current Data** and keep unsent work by default. Require confirmation of
+**Restore on All Devices** and recheck the account, workspace, generation
+and pending work before starting. An interrupted restore on the initiating
+iPhone offers **Review Interrupted Restore…** in Settings. Continue the
+reviewed attempt or cancel while the previous generation is still safe
+to reopen. Keep this separate from **Start Over…**.
 
 Before upgrading an existing Mac database, verify a self-contained
 SQLite copy of its committed state, including WAL contents. Reuse a copy
@@ -167,14 +217,14 @@ payload fields in the digest and exclude transport metadata. Only
 baseline-marked envelopes contribute. Verify later operations independently.
 An empty baseline needs an explicit valid zero-count manifest.
 
-1. **Stage.** Verify and preview the backup on the initiating Mac. Offer
+1. **Stage.** Verify and preview the backup on the initiating Mac or iPhone. Offer
    a pre-restore export and persist the exact snapshot and journal through
    adoption. Pause ordinary sends. Claim Staging conditionally, write
    the original operations to the new zone, and verify the manifest.
-   A replacement Mac on the same account can resume with the exact
-   snapshot or rebuild a missing manifest from the complete staged
-   baseline after verifying it against the head. First setup can claim
-   a verified Uninitialized head or an absent head on an unbound install.
+   Either app on the same account can rebuild a missing manifest from
+   the complete staged baseline after verifying it against the head.
+   First setup can claim a verified Uninitialized head or an absent
+   head on an unbound install.
 2. **Abort before Cutover.** Verify the prior zone and baseline, then
    conditionally restore the prior Active binding. First setup returns
    to Uninitialized. Leave recovery paused when verification fails.
@@ -183,7 +233,7 @@ An empty baseline needs an explicit valid zero-count manifest.
 3. **Cut over.** Confirm the full staged baseline and manifest, then
    conditionally advance the same attempt. Abort and Cutover compete on
    one change tag. After server-confirmed Cutover, recover forward.
-4. **Retire and publish.** On the original account, a Mac can finish
+4. **Retire and publish.** On the original account, either app can finish
    Cutover from the verified cloud baseline even after losing the
    initiator, journal, or source snapshot. Retire only the prior zone
    named in the head and confirm retirement before publishing the target
@@ -195,6 +245,17 @@ An empty baseline needs an explicit valid zero-count manifest.
    obsolete pending work, and remove its pending sends. Adoption works
    without a deletion notification. Never retarget an old request to the
    new zone or replay quarantined work automatically.
+
+On a fresh Mac or iPhone with no local selection or source, show
+**Recover Your SlotIt Data** for an interrupted replacement. A first
+publication has no prior generation and stays in setup. Offer **Keep
+Current Data…** only during Staging with a verified prior copy. Offer
+**Finish Replacement…** only with a complete verified target. After
+Cutover, require the target manifest in iCloud. Confirm the choice and
+explain its effect on unsent work. Recheck the account, exact reviewed
+head and required copy before acting. If the head changes, check iCloud
+again. Open only the resulting verified Active binding. Keep this
+device’s recovery evidence separate from an initiator’s journal.
 
 **Start Over…** uses the same protocol with a verified empty baseline.
 Either bound app can start the erase after online verification and explicit
@@ -227,6 +288,7 @@ is pending and absent on the other device before reconnection.
 | --- | --- |
 | Delivery and freshness | A dated edit reaches the open peer both ways with the same ID. Verify fetch when the Mac was off and foreground catch-up without relaunch. Measure passive delivery with no activation, refresh, or relaunch in a ten-minute observation window. Test active cellular with Wi-Fi off. Agree the acceptable delay with the owner. |
 | Conflicts and charges | Race a move against cancellation, separate overlapping bookings, duplicate attendance, attended against no-show, and competing claims on the last session. Known holds block new bookings. Check schedule and ledger choices independently on both apps, including a charged cancellation returned to active and a transfer spent on the peer. |
+| Moved visits | Race attendance against a move for both a solo visit and a group booking. Open the review from Day on each device. Try keeping and clearing on separate visits. Verify the same booking IDs and new times on both devices and one charge or one credit return per payer, including after retry. |
 | Offline, account, and compatibility | Cold-launch offline and reopen a committed edit. Interrupt a send and verify a retry produces one operation and one dated row. Reinstall after acknowledgement. Exercise quota and unavailable iCloud, using fault fixtures where needed. Test real sign-out with an empty outbox, Export and Discard with pending work, a second Apple Account, and returning to the first account. Verify isolation and lost acknowledgements. Exercise supported older backups, retained profile history, mixed signed builds preserving unknown optional fields, and trial typed prepaid, zero-charge, and settlement envelopes with current corrections and credit reviews. |
 | Restore and lost initiator | Restore with an unsent move and attendance on a peer. Test a running peer and relaunch, a peer returning during Staging, and adoption without a deletion event. Interrupt the initiator before manifest acknowledgement and after retirement. Lose it before and after Cutover and recover on the original account. Verify the old binding on abort, old-zone fencing, preserved or discarded pending work, equal restored IDs and balances, and a later edit. |
 | Clean setup and protection | Verify iPhone backup/empty restore through Files, including cancel, failure, damaged data, and the destination changing after preview. Check iOS protection before first unlock, the deployed encrypted fields, and first sync from the fake Release 1 fixture with original IDs, bookings, outcomes, and balances. |
@@ -237,8 +299,6 @@ is pending and absent on the other device before reconnection.
   builds. Confirm preserved billing history and a correctly accepted
   early outcome after delayed delivery.
 - Clear an uncharged no-show on iPhone and verify the booking and balance.
-  Clear paid attendance on a moved Mac booking and verify the moved time
-  and the credit return to the original balance.
 - Keep a recurring guest on a booked repeat after iPhone sync and check
   **1 planned guest**. Check linked moves, roster overrides, recorded
   attendance, and competing initial stop dates on signed peers.

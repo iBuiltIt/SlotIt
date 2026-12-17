@@ -45,7 +45,8 @@ struct PhoneClientHistoryView: View {
     @State private var visits: [SessionVisit]?
     @State private var laterRepeats: [SessionVisit] = []
     @State private var standingSlots: [StandingSlot] = []
-    @State private var balance: SessionBalance?
+    @State private var balances: PhoneSessionBalances?
+    @State private var balanceLoadFailed = false
     @State private var loadFailed = false
     @State private var daysAhead = PracticeStore.sessionProjectionDays
     @State private var refresh = 0
@@ -139,7 +140,7 @@ struct PhoneClientHistoryView: View {
     }
 
     private struct ReviewRequest: Identifiable, Sendable {
-        enum Kind: Sendable { case recordAttendance, note, delete, payment, booking, attendeePlan, attendance }
+        enum Kind: Sendable { case note, delete, payment, booking, attendeePlan, attendance }
 
         let id = UUID()
         let kind: Kind
@@ -148,8 +149,6 @@ struct PhoneClientHistoryView: View {
     }
 
     private enum VisitReview: Identifiable, Sendable {
-        case soloAttendance(Appointment)
-        case groupAttendance(Appointment)
         case payment(Appointment)
         case groupPayment(Appointment)
         case booking(UUID)
@@ -158,8 +157,6 @@ struct PhoneClientHistoryView: View {
 
         var id: String {
             switch self {
-            case .soloAttendance(let visit): "record-solo-\(visit.id)"
-            case .groupAttendance(let visit): "record-group-\(visit.id)"
             case .payment(let visit): "payment-\(visit.id)"
             case .groupPayment(let visit): "group-payment-\(visit.id)"
             case .booking(let id): "booking-\(id)"
@@ -323,14 +320,14 @@ struct PhoneClientHistoryView: View {
         List {
             Section {
                 filterControl
-                if showsBilling, let balance {
-                    LabeledContent("Sessions left", value: phoneSessionCount(balance.remainingQuarterUnits))
-                }
                 if !tracksPayments && hasBillingHistory {
                     Toggle("Billing history", isOn: $showsBillingHistory)
                 }
             } header: {
                 Text(client.name)
+            }
+            if showsBilling, !loadFailed, visits != nil {
+                PhoneAvailableSessions(balances: balances, loadFailed: balanceLoadFailed) { refresh += 1 }
             }
             if loadFailed {
                 Section {
@@ -359,7 +356,7 @@ struct PhoneClientHistoryView: View {
 
     private func visitRow(_ visit: SessionVisit, asOf now: Date) -> some View {
         let date = visit.time.start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year())
-        let time = visit.time.start.formatted(format.hour().minute())
+        let time = visit.skippedMissingTime ? "No start time" : visit.time.start.formatted(format.hour().minute())
         return HStack(spacing: 8) {
             Button {
                 showInCalendar(visit)
@@ -612,12 +609,6 @@ struct PhoneClientHistoryView: View {
     @ViewBuilder
     private func reviewSheet(_ review: VisitReview) -> some View {
         switch review {
-        case .soloAttendance(let visit):
-            PhoneSoloAttendanceEditor(practice: practice, appointment: visit, presentationTitle: "Attendance",
-                                      writesEnabled: { writesEnabled }, didSave: reviewSaved)
-        case .groupAttendance(let visit):
-            PhoneGroupAttendanceEditor(practice: practice, target: .booking(visit), presentationTitle: "Attendance",
-                                       writesEnabled: { writesEnabled }, didSave: reviewSaved)
         case .payment(let appointment):
             PhonePaymentReview(practice: practice, appointment: appointment, onPurchaseEdit: onPurchaseEdit, didSave: reviewSaved)
         case .groupPayment(let appointment):
@@ -648,9 +639,8 @@ struct PhoneClientHistoryView: View {
         }
         do {
             let clientID = client.id
-            let now = practice.now
             let current = try await practice.reader.read {
-                try Self.prepareReview(selected, clientID: clientID, asOf: now, in: $0)
+                try Self.prepareReview(selected, clientID: clientID, in: $0)
             }
             guard !Task.isCancelled, writesEnabled, selected.history == request,
                   reviewRequest?.id == selected.id else { return }
@@ -663,7 +653,7 @@ struct PhoneClientHistoryView: View {
             case .review(let review): visitReview = review
             case .note(let note):
                 guard canEditNotes else { return }
-                let recovered = try note.recoveringBookingDraft(in: practice.store)
+                let recovered = try note.recoveringDraft(in: practice.store)
                 noteEdit = NoteEdit(request: recovered.request, recoveredText: recovered.text, developmentAccess: noteAccess)
             case .delete(let request): deletion = request
             }
@@ -678,7 +668,7 @@ struct PhoneClientHistoryView: View {
         }
     }
 
-    private nonisolated static func prepareReview(_ selected: ReviewRequest, clientID: UUID, asOf now: Date,
+    private nonisolated static func prepareReview(_ selected: ReviewRequest, clientID: UUID,
                                                    in store: PracticeStore) throws -> PreparedAction? {
         let visit = selected.visit
         let booking = try store.bookingStates().first { $0.id == visit.id }
@@ -689,24 +679,12 @@ struct PhoneClientHistoryView: View {
                   let appointment = try currentAppointment(for: booking, in: store) else { return nil }
             return .note(PhoneSessionNoteRequest(target: .booking(visit.id), name: appointment.displayName,
                                                 time: appointment.time, note: visit.note))
-        case .recordAttendance, .delete:
+        case .delete:
             guard let booking, booking.canEdit, booking.overlappingBookingIDs.isEmpty,
                   let current = try store.sessionVisits(for: clientID, projecting: []).first(where: { $0.id == visit.id }),
-                  !blockedForAttendance(current),
+                  current.outcome == nil, !blockedForAttendance(current),
                   let appointment = try currentAppointment(for: booking, in: store) else { return nil }
-            if selected.kind == .delete {
-                guard current.outcome == nil else { return nil }
-                return .delete(Deletion(appointment: appointment, revisionIDs: booking.headIDs.union(booking.confirmationIDs)))
-            }
-            if current.outcome != .attended && current.outcome != .noShow,
-               !current.attentionIssues(at: now).contains(where: { $0.kind == .needsAttendance }) { return nil }
-            let plans = try store.dayAttendeePlans()
-            guard !plans.conflicts.contains(visit.id) else { return nil }
-            if appointment.group != nil || plans.away[visit.id]?.isEmpty == false ||
-                plans.dropIns[visit.id]?.isEmpty == false {
-                return .review(.groupAttendance(appointment))
-            }
-            return .review(.soloAttendance(appointment))
+            return .delete(Deletion(appointment: appointment, revisionIDs: booking.headIDs.union(booking.confirmationIDs)))
         case .payment:
             guard let booking, let appointment = try currentAppointment(for: booking, in: store) else { return nil }
             if visit.issues.contains(.attendanceReview),
@@ -830,7 +808,7 @@ struct PhoneClientHistoryView: View {
     private func attentionActions(_ visit: SessionVisit, asOf now: Date) -> some View {
         let issues = visit.attentionIssues(at: now).filter { $0.kind.canSleep }
         ForEach(issues, id: \.kind) { issue in
-            let title = phoneAttentionTitle(issue.kind)
+            let title = issue.kind.historyTitle
             if issue.isSleeping(at: now) {
                 Button(issues.count == 1 ? "Wake Now" : "Wake \(title)") {
                     do { try saveAttention(issue, on: visit, sleepUntil: nil) }
@@ -850,9 +828,9 @@ struct PhoneClientHistoryView: View {
             if issue.isSleeping(at: now) {
                 guard filter == .all, let wake = issue.sleepUntil else { return nil }
                 let date = wake.formatted(format.month(.abbreviated).day().year())
-                return "\(phoneAttentionTitle(issue.kind)) sleeps until \(date)"
+                return "\(issue.kind.historyTitle) sleeps until \(date)"
             }
-            return issue.kind == .needsPayment && !includesIndicators ? nil : phoneAttentionTitle(issue.kind)
+            return issue.kind == .needsPayment && !includesIndicators ? nil : issue.kind.historyTitle
         }
         if !visit.blackouts.isEmpty { labels.append("Paused by blackout") }
         if visit.outcome == .noShow {
@@ -906,7 +884,7 @@ struct PhoneClientHistoryView: View {
                 start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year()),
                 start.formatted(format.month(.defaultDigits).day().year()),
                 start.formatted(format.month(.defaultDigits).day().year(.twoDigits)),
-                start.formatted(format.hour().minute()),
+                visit.skippedMissingTime ? "" : start.formatted(format.hour().minute()),
                 dayOffset.flatMap { relativeDays[$0] } ?? ""
             ]
             let subjects = [visit.groupName ?? "Solo personal", client.name,
@@ -947,7 +925,7 @@ struct PhoneClientHistoryView: View {
         let cutoff = practice.now
         let clientID = client.id
         do {
-            let (visits, laterRepeats, balance, availability, hasBillingHistory, standingSlots) = try await practice.reader.read { store in
+            let (visits, laterRepeats, balances, availability, hasBillingHistory, standingSlots) = try await practice.reader.read { store in
                 let list = try store.sessionVisitList(for: clientID, daysAhead: request.daysAhead,
                     searchDay: request.searchDay, includingBilling: request.showsBilling, asOf: cutoff)
                 let visits = list.visits
@@ -962,7 +940,8 @@ struct PhoneClientHistoryView: View {
                 let paymentIDs = try reviewIDs.isEmpty ? [] : store.groupAttendanceReviews().compactMap { id, review in
                     reviewIDs.contains(id) && review.requiresPaymentChoice ? id : nil
                 }
-                return (visits, list.laterRepeats, try store.sessionBalance(for: clientID),
+                let balances = request.showsBilling ? try? PhoneSessionBalances(store: store, clientID: clientID) : nil
+                return (visits, list.laterRepeats, balances,
                         ReviewAvailability(attendeePlans: plans, attendance: Set(conflicts), groupPayments: Set(paymentIDs)),
                         try store.hasBillingHistory(for: clientID),
                         try store.standingSlots())
@@ -971,7 +950,8 @@ struct PhoneClientHistoryView: View {
             self.visits = visits
             self.laterRepeats = laterRepeats
             self.standingSlots = standingSlots
-            self.balance = balance
+            balanceLoadFailed = request.showsBilling && balances == nil
+            if !balanceLoadFailed { self.balances = balances }
             self.hasBillingHistory = hasBillingHistory
             reviewAvailability = availability
             loadedRequest = request
@@ -1054,18 +1034,6 @@ private struct PhoneAttentionWakeDate: View {
             saving = false
             actionMessage = phoneAttentionError(error)
         }
-    }
-}
-
-private func phoneAttentionTitle(_ kind: SessionAttention.Kind) -> String {
-    switch kind {
-    case .bookingConflict: "Booking conflict"
-    case .needsNewTime: "Needs a new time"
-    case .blackout: "Paused by blackout"
-    case .attendanceReview: "Attendance needs review"
-    case .needsPayment: "Needs Payment"
-    case .overage: "Overage"
-    case .needsAttendance: "Needs Attendance"
     }
 }
 

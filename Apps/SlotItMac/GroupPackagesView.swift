@@ -463,6 +463,7 @@ struct GroupPurchaseEditor: View {
 
     let practice: CalendarPractice
     private let target: Target
+    private let paymentLine: VisitPaymentLine?
     private let onSave: () -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -481,9 +482,9 @@ struct GroupPurchaseEditor: View {
     @State private var error: String?
 
     init(practice: CalendarPractice, account: PackagePurchaseAccount, offer: GroupPurchaseOffer,
-         package: GroupPackage? = nil, pricingPlanID: UUID? = nil, onSave: @escaping () -> Void) {
-        self.init(practice: practice, target: .account(account), offer: offer, package: package,
-                  pricingPlanID: pricingPlanID, onSave: onSave)
+         paymentLine: VisitPaymentLine? = nil, onSave: @escaping () -> Void) {
+        self.init(practice: practice, target: .account(account), offer: offer, package: paymentLine?.required,
+                  pricingPlanID: paymentLine?.pricingPlanID, paymentLine: paymentLine, onSave: onSave)
     }
 
     init(practice: CalendarPractice, dropInPayment: VisitDropInPayment, onSave: @escaping () -> Void) {
@@ -502,9 +503,11 @@ struct GroupPurchaseEditor: View {
     }
 
     private init(practice: CalendarPractice, target: Target, offer: GroupPurchaseOffer?,
-                 package: GroupPackage? = nil, pricingPlanID: UUID? = nil, onSave: @escaping () -> Void) {
+                 package: GroupPackage? = nil, pricingPlanID: UUID? = nil, paymentLine: VisitPaymentLine? = nil,
+                 onSave: @escaping () -> Void) {
         self.practice = practice
         self.target = target
+        self.paymentLine = paymentLine
         self.onSave = onSave
         _offer = State(initialValue: offer)
         _duration = State(initialValue: package?.duration ?? offer?.defaultDuration)
@@ -606,7 +609,7 @@ struct GroupPurchaseEditor: View {
         let discount: PackageDiscountOverride?
         switch discountInput {
         case .percentage(let text):
-            guard let rate = fixedPointHundredths(numberText(text, removing: "%"), locale: locale) else { return nil }
+            guard let rate = PricingNumber.decimal(numberText(text, removing: "%"), places: 2, locale: locale) else { return nil }
             discount = .percentage(basisPoints: rate)
         case .amount(let text):
             guard let amount = moneyValue(text) else { return nil }
@@ -765,7 +768,7 @@ struct GroupPurchaseEditor: View {
     }
 
     private func moneyValue(_ text: String) -> Int? {
-        fixedPointUnits(text, fractionDigits: currency.fractionDigits, locale: locale, allowsExtraZeros: true)
+        PricingNumber.decimal(text, places: currency.fractionDigits, locale: locale, allowsExtraZeros: true)
     }
 
     private func moneyInputText(_ text: String) -> String {
@@ -817,7 +820,7 @@ struct GroupPurchaseEditor: View {
                 case .dropIn, .edit: return
                 }
             }
-            let result = try practice.recordPackagePurchase(quote, for: account, id: requestID)
+            let result = try practice.recordPackagePurchase(quote, for: account, id: requestID, forVisit: paymentLine)
             switch result {
             case .recorded:
                 onSave()
@@ -832,7 +835,9 @@ struct GroupPurchaseEditor: View {
                 priceChanged = true
             }
         } catch {
-            if purchaseEdit != nil {
+            if paymentLine != nil, error is VisitDropInPaymentError || error is AttendanceError || error is BookingError {
+                self.error = "Purchase not recorded. Close this form and review the visit’s payment again."
+            } else if purchaseEdit != nil {
                 self.error = error is GroupPurchaseEditError ? saveMessage(error) : "SlotIt couldn’t save the purchase. Try again."
             } else {
                 self.error = dropInPayment == nil ? "SlotIt couldn’t record the purchase. Try again." : saveMessage(error)
@@ -1061,8 +1066,4 @@ struct PackageDetailRow: View {
         .accessibilityLabel(label)
         .accessibilityValue(value)
     }
-}
-
-extension GroupPackage {
-    var label: String { people == 1 ? "\(duration) min · 1 person" : "\(duration) min · \(people) people" }
 }

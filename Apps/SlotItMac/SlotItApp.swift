@@ -7,6 +7,7 @@ import SlotItStore
 struct SlotItApp: App {
     @NSApplicationDelegateAdaptor(ProfileUndoMenu.self) private var profileUndoMenu
     @State private var practice: CalendarPractice?
+    @State private var backupProgress: String?
     @State private var openAttempt = 0
     #if (DEBUG && SLOTIT_DEVELOPMENT_SYNC) || SLOTIT_CUSTOMER_SYNC
     @State private var sync = DevelopmentSyncHost()
@@ -15,6 +16,15 @@ struct SlotItApp: App {
     var body: some Scene {
         Window("SlotIt", id: "calendar") {
             mainWindow
+                .overlay(alignment: .top) {
+                    if let backupProgress {
+                        ProgressView(backupProgress)
+                            .controlSize(.small)
+                            .padding()
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                            .padding(.top, 8)
+                    }
+                }
                 .environment(\.quitDraftGuard, profileUndoMenu.profileDraftGuard)
                 .environment(\.pricingSettingsRevision, practice?.pricingSettingsRevision ?? 0)
                 .frame(minWidth: 640, minHeight: 420)
@@ -27,7 +37,7 @@ struct SlotItApp: App {
                 Button("Quit SlotIt") { profileUndoMenu.profileDraftGuard.requestQuit() }
                     .keyboardShortcut("q")
             }
-            PracticeBackupCommands(practice: $practice, draftGuard: profileUndoMenu.profileDraftGuard) {
+            PracticeBackupCommands(practice: $practice, progress: $backupProgress, draftGuard: profileUndoMenu.profileDraftGuard) {
                 practice = nil
                 openAttempt += 1
             }
@@ -949,67 +959,6 @@ struct WorkspaceView: View {
     }
 }
 
-struct VisitAttendance: Sendable {
-    enum Status: String, Sendable {
-        case attended = "Attended"
-        case noShow = "No Show"
-        case needsReview = "Attendance needs review"
-        case needsPayment = "Needs Payment"
-        case attendeeNeedsPayment = "Attendee needs payment"
-        case overage = "Overage"
-        case paymentConflict = "Payment needs review"
-    }
-
-    let status: Status
-    let attendedCount: Int
-    /// The saved roster when this visit has a settled group or drop-in attendance record.
-    let decision: GroupAttendanceDecision?
-
-    var hasPaymentIssue: Bool {
-        status == .needsPayment || status == .attendeeNeedsPayment || status == .overage
-    }
-
-    private init(_ status: Status, attendedCount: Int = 0, decision: GroupAttendanceDecision? = nil) {
-        self.status = status
-        self.attendedCount = attendedCount
-        self.decision = decision
-    }
-
-    init?(review: AttendanceReview) {
-        if review.hasLedgerConflict || review.hasPendingOutcome || review.hasActiveCancellation {
-            self.init(.needsReview)
-            return
-        }
-        guard let decision = review.decision else { return nil }
-        self.init(decision: decision)
-    }
-
-    init(decision: AttendanceDecision) {
-        switch decision.kind {
-        case .attended: self.init(decision.packagePayment == .needsPayment ? .needsPayment : .attended, attendedCount: 1)
-        case .noShow: self.init(.noShow)
-        default: self.init(.needsReview)
-        }
-    }
-
-    init?(groupReview: GroupAttendanceReview) {
-        if groupReview.requiresPaymentChoice {
-            self.init(.paymentConflict, decision: groupReview.decision)
-        } else if groupReview.needsReview {
-            self.init(.needsReview)
-        } else if let decision = groupReview.decision {
-            let status: Status = if case .open = decision.overage { .overage }
-                else if decision.headcount == 0 { .noShow }
-                else if decision.needsPayment { .needsPayment }
-                else if !decision.attendeesNeedingPayment.isEmpty { .attendeeNeedsPayment }
-                else { .attended }
-            self.init(status, attendedCount: decision.headcount, decision: decision)
-        } else {
-            return nil
-        }
-    }
-}
-
 private struct CalendarAttendance: Sendable {
     let soloIDs: Set<UUID>
     let sharedIDs: Set<UUID>
@@ -1579,8 +1528,8 @@ final class CalendarPractice {
     }
 
     func recordPackagePurchase(_ purchase: GroupPackagePurchase, for account: PackagePurchaseAccount,
-                               id: UUID) throws -> GroupPurchaseSaveResult {
-        let result = try store.recordPackagePurchase(purchase, for: account, id: id)
+                               id: UUID, forVisit line: VisitPaymentLine? = nil) throws -> GroupPurchaseSaveResult {
+        let result = try store.recordPackagePurchase(purchase, for: account, id: id, forVisit: line)
         if result == .recorded {
             rememberPurchaseChange("Purchase", id: id,
                                    before: GroupPurchaseVersion(purchase: nil, headIDs: []),
@@ -1645,8 +1594,10 @@ final class CalendarPractice {
     }
 
     func standingVisits(on day: Date) -> [StandingVisit] {
-        return standingSlots.compactMap { $0.visit(on: day) }
-            .filter { $0.slot.isActive(on: $0.civilDate) && !materializedBookingIDs.contains($0.id) }
+        let dates = StandingVisit.candidateStartDays(for: day, calendar: calendar)
+        return dates.flatMap { date in standingSlots.compactMap { $0.visit(on: date) } }
+            .filter { $0.appears(on: day, calendar: calendar) && $0.slot.isActive(on: $0.civilDate) &&
+                !materializedBookingIDs.contains($0.id) }
             .sorted {
                 let lhs = $0.slot.firstTime.minuteOfDay
                 let rhs = $1.slot.firstTime.minuteOfDay
@@ -1683,9 +1634,8 @@ final class CalendarPractice {
 
     func saveSessionNote(_ text: String, for request: SessionNoteRequest) throws {
         if let access = request.verifiedAccess {
-            guard access.isAvailable(), let save = access.saveEdit, case .booking(let id) = request.target
-            else { throw PracticeSyncError.headChanged }
-            try save(.init(visitID: id, expectedRevisionID: request.note?.revisionID, draftID: nil, text: text))
+            guard request.canEdit, let save = access.saveEdit else { throw PracticeSyncError.headChanged }
+            try save(.init(target: request.target, expectedRevisionID: request.note?.revisionID, draftID: nil, text: text))
             sessionNotesRevision += 1
             return
         }

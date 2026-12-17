@@ -98,7 +98,7 @@ public struct StandingWeekReview: Sendable {
 public struct BookingMovePreview: Equatable, Sendable {
     public struct Change: Equatable, Sendable {
         public let appointment: Appointment
-        public let originalTime: AppointmentTime
+        public let originalTime: AppointmentTime?
         fileprivate let expectedHeads: Set<UUID>
     }
 
@@ -236,6 +236,14 @@ extension PracticeStore {
             return .booked(.init(appointment: appointment, confirmed: confirmed,
                                  revisionIDs: booking.headIDs.union(booking.confirmationIDs), move: move,
                                  canCancel: canCancel, hasAttendeePlan: hasAttendeePlan))
+        }
+    }
+
+    public func previewStandingBookings(intersectingDay day: Date) throws -> [StandingBookingPreview] {
+        let calendar = practiceCalendar
+        let first = StandingVisit.candidateStartDays(for: day, calendar: calendar).first ?? day
+        return try previewStandingBookings(firstDate: first, lastDate: day).filter {
+            $0.visit.slot.isActive(on: $0.visit.civilDate) && $0.visit.appears(on: day, calendar: calendar)
         }
     }
 
@@ -652,10 +660,13 @@ extension PracticeStore {
                 guard current.phase == .cancelled || current.time == visit.time else { throw BookingError.appointmentChanged }
                 try cancel(current, reason: reason, in: db)
             } else {
-                guard let time = visit.time else { throw ScheduleError.invalidTime }
-                // Cancelling a proposed visit claims no time, even if its usual slot is unavailable.
+                // A gap has no start. Carry its civil date in the required time field,
+                // using noon solely for storage, never for occupancy or display.
+                let time = try visit.time ?? AppointmentTime(civilDate: visit.civilDate, minuteOfDay: 720,
+                                                             zone: timeZone, duration: visit.slot.firstTime.duration)
                 let appointment = Appointment(id: visit.id, client: visit.slot.client, time: time, group: visit.slot.group?.roster)
-                try appendBooking(appointment, kind: .cancel, occurrence: visit, reason: reason, in: db)
+                try appendBooking(appointment, kind: visit.time == nil ? .skipMissingTime : .cancel,
+                                  occurrence: visit, reason: reason, in: db)
             }
         }
     }
@@ -666,7 +677,7 @@ extension PracticeStore {
                                       zone: timeZone, duration: 1).start
         try writeBookingEdit([selected.id], recording: recording) { db in
             let slot = try revalidateStandingSelection(selected, on: day, in: standingSlots(in: db))
-            guard selected.time != nil, !expectedHeads.isEmpty else { throw BookingError.appointmentChanged }
+            guard !expectedHeads.isEmpty else { throw BookingError.appointmentChanged }
             let history = try activeBookingOperations(in: db, appointmentID: selected.id)
             let state = BookingSchedule.project(history).first
             if state == nil, history.contains(where: { $0.kind == .restoreProposal && $0.predecessors == expectedHeads }) {
@@ -809,7 +820,7 @@ extension PracticeStore {
     private func acceptsParent(_ parent: BookingOperation, for child: BookingOperation) -> Bool {
         guard parent.appointmentID == child.appointmentID, parent.kind != .restoreProposal else { return false }
         if parent.kind == .withdraw {
-            return child.kind == .create || child.kind == .skipProposal || child.kind == .withdraw || child.kind == .resolve ||
+            return child.kind == .create || child.kind == .skipProposal || child.kind == .skipMissingTime || child.kind == .withdraw || child.kind == .resolve ||
                 child.kind == .resolveCancellation
         }
         if child.kind == .unconfirm {
@@ -831,7 +842,7 @@ extension PracticeStore {
             valid = parents.allSatisfy { !$0.isCancelled && $0.time == parents[0].time && $0.group == operation.group }
         case .reinstate:
             valid = parents.allSatisfy { $0.isCancelled && $0.group == operation.group }
-        case .skipProposal:
+        case .skipProposal, .skipMissingTime:
             valid = parents.allSatisfy { $0.kind == .withdraw }
         case .restoreProposal:
             valid = parents.allSatisfy { parent in
@@ -867,7 +878,7 @@ extension PracticeStore {
         guard operation.time.zone == timeZone, operation.recordedAt.timeIntervalSince1970.isFinite,
               (operation.standingSlotID == nil) == (operation.occurrenceDate == nil),
               operation.kind == .create || !operation.predecessors.isEmpty ||
-                (operation.kind == .cancel && operation.standingSlotID != nil)
+                ((operation.kind == .cancel || operation.kind == .skipMissingTime) && operation.standingSlotID != nil)
         else { throw BookingError.invalidOperation }
         let isResolution = operation.kind == .resolve || operation.kind == .resolveCancellation
         guard isResolution ? operation.chosenOperationID != nil :
@@ -885,12 +896,12 @@ extension PracticeStore {
                 throw BookingError.invalidOperation
             }
         }
-        if operation.kind == .restoreProposal || operation.kind == .skipProposal {
+        if operation.kind == .restoreProposal || operation.kind == .skipProposal || operation.kind == .skipMissingTime {
             guard operation.standingSlotID != nil else { throw BookingError.invalidOperation }
         }
     }
 
-    private func validateScheduleIdentity(_ operation: BookingOperation, matching existing: BookingOperation?,
+    func validateScheduleIdentity(_ operation: BookingOperation, matching existing: BookingOperation?,
                                           in db: Database) throws {
         if operation.standingSlotID == nil, let group = operation.group {
             guard group.members.first?.id == operation.clientID,
@@ -900,6 +911,10 @@ extension PracticeStore {
             let day = try AppointmentTime(civilDate: date, minuteOfDay: 720, zone: timeZone, duration: 1).start
             // Booking operations reference the original schedule even after proposals end.
             let visit = try standingVisit(slotID: slotID, on: day, includingEnded: true, includingInactive: true, in: db)
+            if operation.kind == .skipMissingTime {
+                guard visit.time == nil, operation.time.civilDate == date, operation.time.minuteOfDay == 720,
+                      operation.time.duration == visit.slot.firstTime.duration else { throw BookingError.invalidOperation }
+            }
             // A transferred occurrence can still have solo booking history.
             let isHandedOver = visit.slot.groupStartsOn != nil
             let matchesExistingGroup = existing.map {
@@ -947,7 +962,7 @@ extension PracticeStore {
         if kind == .create, let group = occurrence?.slot.group {
             try GroupRecords.requireSettledRoster(group.id, in: db)
         }
-        let followsWithdrawal = (kind == .create || kind == .cancel) && predecessors.isEmpty &&
+        let followsWithdrawal = (kind == .create || kind == .cancel || kind == .skipMissingTime) && predecessors.isEmpty &&
             (occurrence != nil || parent != nil)
         let parents = followsWithdrawal
             ? try BookingSchedule.withdrawalHeads(in: standing.activeBookingOperations(
@@ -1012,7 +1027,8 @@ extension PracticeStore {
         return BookingValidation(
             slots: slots, states: Dictionary(uniqueKeysWithValues: states.map { ($0.id, $0) }),
             occupied: states.flatMap { state in state.occupiedTimes.map { (state.clientID, state.group, state.id, $0) } },
-            syncConflictTimes: try PracticeBookingSync.heldOperations(in: db).map(\.time) + standing.heldBookings.map(\.time),
+            syncConflictTimes: try (PracticeBookingSync.heldOperations(in: db) + standing.heldBookings)
+                .filter { $0.kind != .skipMissingTime }.map(\.time),
             heldSeries: Dictionary(uniqueKeysWithValues: standing.conflicts.map { ($0.id, $0.firstHeldDate) }),
             competingStandingSlots: standing.suppressedEffects,
             blocks: blocks,
@@ -1047,12 +1063,11 @@ extension PracticeStore {
         -> BookingMovePreview {
         let validation = try bookingValidation(in: db)
         let visit = try matchingStandingVisit(selected, slots: validation.slots, in: db)
-        guard validation.states[visit.id] == nil, let original = visit.time else {
-            throw BookingError.appointmentChanged
-        }
+        guard validation.states[visit.id] == nil else { throw BookingError.appointmentChanged }
+        let original = visit.time
         let target = Appointment(id: visit.id, client: visit.slot.client, time: time, group: visit.slot.group?.roster)
         let first = BookingMovePreview.Change(appointment: target, originalTime: original, expectedHeads: [])
-        let blocked = validation.blocks.contains { $0.overlaps(original) }
+        let blocked = original.map { time in validation.blocks.contains { $0.overlaps(time) } } ?? false
         if blocked && original == time { throw ScheduleError.trainerBlocked }
         let changes = try bookingMoveChanges(first, using: validation, allowDisplacement: !blocked, in: db)
         let others = try otherStandingVisits(from: visit.civilDate, to: target, using: validation, in: db)
@@ -1066,7 +1081,7 @@ extension PracticeStore {
         let original = first.originalTime
         guard time != original else { return [first] }
         var changes = [first]
-        if allowDisplacement, original.civilDate == time.civilDate, original.duration == time.duration {
+        if allowDisplacement, let original, original.civilDate == time.civilDate, original.duration == time.duration {
             let displaced = try BookingSchedule.displacedBookings(by: target, among: Array(validation.states.values))
             for (state, destination) in displaced {
                 guard let prior = state.time else { throw BookingError.invalidOperation }

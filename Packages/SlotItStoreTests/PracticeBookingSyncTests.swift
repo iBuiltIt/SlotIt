@@ -175,6 +175,65 @@ import Testing
         #expect(try pair.phone.pendingBookingSyncOperations(for: pair.binding).count == 1)
     }
 
+    @Test func clockGapSkipAndMoveKeepOneIdentityThroughReplayAndRestore() throws {
+        let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+        func time(_ day: String, _ minute: Int) throws -> AppointmentTime {
+            try AppointmentTime(civilDate: day, minuteOfDay: minute, zone: zone, duration: 60)
+        }
+        let first = try time("2026-03-01", 150)
+        let target = try time("2026-03-08", 210)
+        let next = try time("2026-03-15", 150)
+        let pair = try Pair(start: first)
+        let gap = try #require(pair.slot.visit(on: target.start))
+        #expect(gap.time == nil)
+        #expect(try pair.mac.previewStandingBookings(intersectingDay: target.start).map(\.visit) == [gap])
+        let move = try pair.phone.previewStandingVisitMove(gap, to: target)
+        #expect(move.changes.first?.originalTime == nil)
+        var receipt: BookingEditReceipt?
+        try pair.mac.cancelStandingVisit(slotID: pair.slot.id, on: target.start, reason: "Skipped", expectedProposal: gap) {
+            receipt = $0
+        }
+        let edit = try #require(receipt)
+        let skip = try #require(pair.mac.pendingBookingSyncOperations(for: pair.binding).only)
+        #expect(try PracticeBookingSyncWire.booking(skip).kind == .skipMissingTime)
+        #expect(try pair.mac.projectedStandingVisits(on: target.start).isEmpty)
+        let restored = try pair.mac.restoreBookingEdit(edit.before, ifCurrent: edit.after)
+        #expect(try pair.mac.projectedStandingVisits(on: target.start) == [gap])
+        _ = try pair.mac.restoreBookingEdit(edit.after, ifCurrent: restored)
+        #expect(try pair.mac.bookingStates().first { $0.id == gap.id }?.skippedMissingTime == true)
+        let moved = try #require(pair.phone.saveBookingMove(move).first)
+        #expect(moved.time == target && moved.id == gap.id)
+        try pair.phone.applyReceivedBookingSyncOperations([skip, skip], for: pair.binding)
+        let conflict = try #require(pair.phone.bookingStates().first { $0.id == gap.id })
+        #expect(conflict.phase == .conflict && conflict.heldTimes == [target])
+        try pair.phone.resolveBookingConflict(appointmentID: gap.id, expectedHeads: conflict.headIDs,
+                                              choosing: skip.operation.id)
+        let skipped = try #require(pair.phone.bookingStates().first { $0.id == gap.id })
+        #expect(skipped.skippedMissingTime && skipped.occupiedTimes.isEmpty)
+        try pair.phone.restoreSkippedStandingVisit(gap, expectedHeads: skipped.headIDs)
+        #expect(try pair.phone.projectedStandingVisits(on: target.start) == [gap])
+        #expect(try pair.phone.projectedStandingVisits(on: next.start).first?.time == next)
+    }
+
+    @Test func clockGapMoveRechecksTheDestinationAndCanBeUndone() throws {
+        let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+        let first = try AppointmentTime(civilDate: "2026-03-01", minuteOfDay: 150, zone: zone, duration: 45)
+        let target = try AppointmentTime(civilDate: "2026-03-08", minuteOfDay: 240, zone: zone, duration: 45)
+        let pair = try Pair(start: first)
+        let gap = try #require(pair.slot.visit(on: target.start))
+        let preview = try pair.mac.previewStandingVisitMove(gap, to: target)
+        let block = try pair.mac.saveTrainerBlock(civilDate: target.civilDate, localMinutes: 240..<300)
+        #expect(throws: ScheduleError.trainerBlocked) { try pair.mac.saveBookingMove(preview) }
+        #expect(try pair.mac.bookingHistory(appointmentID: gap.id).isEmpty)
+        try pair.mac.withdrawTrainerBlock(id: block.id)
+        var receipt: BookingEditReceipt?
+        let saved = try pair.mac.saveBookingMove(preview) { receipt = $0 }
+        #expect(saved.map(\.time) == [target])
+        let edit = try #require(receipt)
+        _ = try pair.mac.restoreBookingEdit(edit.before, ifCurrent: edit.after)
+        #expect(try pair.mac.projectedStandingVisits(on: target.start) == [gap])
+    }
+
     private struct Pair {
         let mac: PracticeStore
         let phone: PracticeStore
@@ -183,9 +242,9 @@ import Testing
         let slot: StandingSlot
         let original: Appointment
 
-        init() throws {
-            let time = try Self.time(at: 600)
-            let originalStore = try PracticeStore(inMemoryWith: .gmt, now: { time.start })
+        init(start: AppointmentTime? = nil) throws {
+            let time = try start ?? Self.time(at: 600)
+            let originalStore = try PracticeStore(inMemoryWith: time.zone, now: { time.start })
             let client = try originalStore.addClient(name: "Taylor Example")
             let slot = try originalStore.addStandingSlot(clientID: client.id, startingAt: time)
             let original = try originalStore.bookStandingVisit(slotID: slot.id, on: time.start)
@@ -199,8 +258,8 @@ import Testing
                 PracticeSyncStoredOperation(operation: $0, address: binding.address(for: $0.id), isBaseline: true)
             }
             let contents = PracticeSyncZoneContents(manifest: PracticeSyncManifest(binding: binding), operations: baseline)
-            let mac = try PracticeStore(inMemoryWith: .gmt, now: { time.start })
-            let phone = try PracticeStore(inMemoryWith: .gmt, now: { time.start })
+            let mac = try PracticeStore(inMemoryWith: time.zone, now: { time.start })
+            let phone = try PracticeStore(inMemoryWith: time.zone, now: { time.start })
             for peer in [mac, phone] {
                 try peer.importInitialSyncBaseline(contents, for: binding)
                 try peer.db.write { try PracticeSyncLocalStore.acceptDownloadedBinding(binding, in: $0) }

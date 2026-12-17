@@ -198,10 +198,11 @@ struct DevelopmentProfileCloudFixture {
         second = Peer(store: recipient, binding: published)
     }
 
-    func anotherPeer(now: Date? = nil) async throws -> Peer {
+    func anotherPeer(now: Date? = nil, url: URL? = nil) async throws -> Peer {
         let download = try await PracticeSyncDownloader(transport: cloud).download(account: binding.account,
                                                                                   expectedPracticeID: binding.practiceID)
-        let store = if let now { try PracticeStore(inMemoryWith: .gmt, now: { now }) } else { try Self.makeStore() }
+        let store = if let url { try PracticeStore(url: url, initialTimeZone: .gmt) }
+            else if let now { try PracticeStore(inMemoryWith: .gmt, now: { now }) } else { try Self.makeStore() }
         try store.installSyncedPractice(download)
         return Peer(store: store, binding: binding)
     }

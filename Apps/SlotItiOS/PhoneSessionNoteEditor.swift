@@ -3,24 +3,19 @@ import SlotItStore
 import SwiftUI
 
 struct PhoneSessionNoteRequest: Identifiable, Sendable {
-    enum Target: Sendable {
-        case booking(UUID)
-        case proposal(StandingVisit)
-    }
-
     let id: UUID
-    let target: Target
+    let target: SessionNoteEditTarget
     let name: String
     let time: AppointmentTime
     let originalText: String?
     let expectedRevisionID: UUID?
 
-    init(target: Target, name: String, time: AppointmentTime, note: SessionNote?) {
+    init(target: SessionNoteEditTarget, name: String, time: AppointmentTime, note: SessionNote?) {
         self.init(id: UUID(), target: target, name: name, time: time,
                   originalText: note?.text, expectedRevisionID: note?.revisionID)
     }
 
-    init(id: UUID, target: Target, name: String, time: AppointmentTime,
+    init(id: UUID, target: SessionNoteEditTarget, name: String, time: AppointmentTime,
          originalText: String?, expectedRevisionID: UUID?) {
         self.id = id
         self.target = target
@@ -30,11 +25,17 @@ struct PhoneSessionNoteRequest: Identifiable, Sendable {
         self.expectedRevisionID = expectedRevisionID
     }
 
-    func recoveringBookingDraft(in store: PracticeStore) throws -> (request: Self, text: String?) {
-        guard case .booking(let visitID) = target,
-              let draft = try store.localDraft(), draft.kind == .sessionNote else { return (self, nil) }
+    func recoveringDraft(in store: PracticeStore) throws -> (request: Self, text: String?) {
+        guard let draft = try store.localDraft(), draft.kind == .sessionNote else { return (self, nil) }
         let recovery = try JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: draft.payload)
-        guard recovery.slotID == nil, recovery.visitID == visitID else { return (self, nil) }
+        guard recovery.expectedRevisionID == expectedRevisionID else { return (self, nil) }
+        switch target {
+        case .booking(let id):
+            guard recovery.slotID == nil, recovery.visitID == id else { return (self, nil) }
+        case .proposal(let visit):
+            guard recovery.slotID == visit.slot.id, recovery.visitID == visit.id,
+                  recovery.start == time.start, recovery.duration == time.duration else { return (self, nil) }
+        }
         let request = Self(id: draft.id, target: target, name: name, time: time, originalText: recovery.originalText,
                            expectedRevisionID: recovery.expectedRevisionID)
         return (request, recovery.text)
@@ -72,31 +73,21 @@ struct PhoneNoteDraftRecovery: Codable, Sendable {
     }
 
     @MainActor
-    func resolve(id: UUID, in practice: PhonePractice, bookedOnly: Bool = false) async throws -> PhoneSessionNoteRequest? {
-        if let slotID {
-            guard !bookedOnly else { return nil }
-            let day = try await practice.day(on: start)
-            for entry in day.entries {
-                if case .standing(let visit, false) = entry.kind, visit.id == visitID, visit.slot.id == slotID,
-                   let time = visit.time, time.start == start, time.duration == duration {
-                    return PhoneSessionNoteRequest(id: id, target: .proposal(visit), name: visit.slot.displayName,
-                                                   time: time, originalText: originalText, expectedRevisionID: expectedRevisionID)
-                }
-            }
-            return nil
+    func resolve(id: UUID, in practice: PhonePractice) async throws -> PhoneSessionNoteRequest? {
+        let target = try await practice.reader.read { store in
+            try store.sessionNoteDraftVisit(visitID: visitID, slotID: slotID, start: start, duration: duration,
+                                            expectedRevisionID: expectedRevisionID)
         }
-        let appointment: Appointment? = try await practice.reader.read { store in
-            if bookedOnly {
-                guard try store.bookingStates().contains(where: {
-                    $0.id == visitID && $0.canEdit && $0.overlappingBookingIDs.isEmpty
-                }) else { return nil }
-            }
-            return try store.appointments().first { $0.id == visitID }
+        switch target {
+        case .proposal(let visit):
+            guard let time = visit.time else { return nil }
+            return PhoneSessionNoteRequest(id: id, target: .proposal(visit), name: visit.slot.displayName,
+                                           time: time, originalText: originalText, expectedRevisionID: expectedRevisionID)
+        case .booking(let appointment):
+            return PhoneSessionNoteRequest(id: id, target: .booking(appointment.id), name: appointment.displayName,
+                                           time: appointment.time, originalText: originalText, expectedRevisionID: expectedRevisionID)
+        case nil: return nil
         }
-        guard let appointment else { return nil }
-        return PhoneSessionNoteRequest(id: id, target: .booking(visitID), name: appointment.displayName,
-                                       time: appointment.time, originalText: originalText,
-                                       expectedRevisionID: expectedRevisionID)
     }
 }
 
@@ -128,7 +119,7 @@ struct PhoneSessionNoteEditor: View {
 
     private var canEdit: Bool {
         guard let developmentAccess else { return true }
-        return scenePhase == .active && !request.booksVisit && developmentAccess.allowsEdits
+        return scenePhase == .active && developmentAccess.allowsEdits
             && developmentAccess.saveEdit != nil && developmentAccess.isAvailable()
     }
 
@@ -187,7 +178,7 @@ struct PhoneSessionNoteEditor: View {
                     .accessibilityIdentifier("visit-note-text")
             } footer: {
                 if draftWriteFailed {
-                    Text("Couldn’t keep this draft for reopening. You can save the note here.")
+                    Text("Couldn’t keep this draft for reopening. Copy your text before closing.")
                 } else if request.originalText != nil && SessionNote.content(text) == nil {
                     Text("Saving an empty note removes it from this visit.")
                 } else if request.booksVisit {
@@ -244,23 +235,26 @@ struct PhoneSessionNoteEditor: View {
                 saving = false
                 return
             }
-            switch request.target {
-            case .booking(let id):
-                if let developmentAccess {
-                    guard let saveEdit = developmentAccess.saveEdit else { throw PracticeSyncError.headChanged }
-                    try saveEdit(.init(visitID: id, expectedRevisionID: request.expectedRevisionID,
-                                       draftID: request.id, text: text))
-                } else {
+            if let developmentAccess {
+                guard let saveEdit = developmentAccess.saveEdit else { throw PracticeSyncError.headChanged }
+                try saveEdit(.init(target: request.target, expectedRevisionID: request.expectedRevisionID,
+                                   draftID: request.id, text: text))
+            } else {
+                switch request.target {
+                case .booking(let id):
                     try practice.store.saveSessionNote(text, for: id, expectedRevisionID: request.expectedRevisionID,
                                                        completingDraft: request.id)
+                case .proposal(let occurrence):
+                    _ = try practice.store.bookStandingVisit(occurrence, withSessionNote: text,
+                                                             expectedRevisionID: request.expectedRevisionID,
+                                                             completingDraft: request.id)
                 }
-            case .proposal(let occurrence):
-                _ = try practice.store.bookStandingVisit(occurrence, withSessionNote: text,
-                                                         expectedRevisionID: request.expectedRevisionID,
-                                                         completingDraft: request.id)
             }
             didSave()
             dismiss()
+        } catch LocalPracticeDraftError.changed {
+            saving = false
+            saveError = "Finish or discard the other draft before saving this note."
         } catch SessionNoteError.changed {
             saving = false
             saveError = "This note changed while you were editing. Copy your text before reopening the note."

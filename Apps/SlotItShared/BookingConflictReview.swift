@@ -55,12 +55,21 @@ struct BookingConflictReview: View {
     private struct Choice: Equatable, Identifiable, Sendable {
         let operation: BookingOperation
         let confirmed: Bool
+        let skippedMissingTime: Bool
         var id: UUID { operation.id }
+
+        func timing(locale: Locale) -> String {
+            if skippedMissingTime {
+                let format = Date.FormatStyle(locale: locale, timeZone: operation.time.zone).month().day().year()
+                return operation.time.start.formatted(format)
+            }
+            return conflictTimeLabel(operation.time, locale: locale)
+        }
 
         var title: String {
             switch operation.kind {
             case .cancel, .resolveCancellation: "Cancel the visit"
-            case .skipProposal: "Skip this standing visit"
+            case .skipProposal, .skipMissingTime: "Skip this standing visit"
             case .withdraw: "Remove the booking"
             case .move: "Use this revised time"
             case .reinstate: "Restore this visit"
@@ -114,7 +123,7 @@ struct BookingConflictReview: View {
                 .disabled(!canAct)
         } message: {
             if case .competing(let edits) = snapshot, let choice = edits.choices.first(where: { $0.id == selectedID }) {
-                Text("\(choice.title) for \(edits.name). \(conflictTimeLabel(choice.operation.time, locale: locale))")
+                Text("\(choice.title) for \(edits.name). \(choice.timing(locale: locale))")
             }
         }
         .alert("Couldn’t save the schedule change", isPresented: Binding(
@@ -224,7 +233,7 @@ struct BookingConflictReview: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(choice.title).font(.headline)
-                            Text(conflictTimeLabel(choice.operation.time, locale: locale))
+                            Text(choice.timing(locale: locale))
                             if choice.confirmed { Text("Time locked").foregroundStyle(.secondary) }
                             if let reason = choice.operation.reason { Text(reason).foregroundStyle(.secondary) }
                             if let roster = choice.operation.group {
@@ -383,7 +392,8 @@ struct BookingConflictReview: View {
         let choices = booking.heads.map { head in
             let branch = ancestors(of: head.id, in: byID).union([head.id])
             let projected = BookingSchedule.project(history.filter { branch.contains($0.id) || $0.kind.isConfirmationChange })
-            return Choice(operation: head, confirmed: projected.first?.phase == .confirmed)
+            return Choice(operation: head, confirmed: projected.first?.phase == .confirmed,
+                          skippedMissingTime: projected.first?.skippedMissingTime == true)
         }.sorted {
             ($0.operation.time.start, $0.title, $0.id.uuidString) < ($1.operation.time.start, $1.title, $1.id.uuidString)
         }

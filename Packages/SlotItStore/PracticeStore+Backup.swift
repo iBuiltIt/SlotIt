@@ -24,7 +24,7 @@ public enum PracticeBackupError: LocalizedError {
     }
 }
 
-public struct PracticeBackupSummary {
+public struct PracticeBackupSummary: Sendable {
     public let date: Date
     public let clients: Int
     public let bookings: Int
@@ -34,9 +34,25 @@ public struct PracticeBackupSummary {
     public let linkedFiles: [String]
 }
 
-public struct PracticeRestorePreview {
+public struct PracticeRestorePreview: Sendable {
     public let summary: PracticeBackupSummary
     fileprivate let content: BackupContent
+}
+
+/// Only a successful read-back of this export can produce the receipt.
+public struct VerifiedBackupExport: Sendable {
+    fileprivate let practiceID: UUID
+    fileprivate let date: Date
+}
+
+extension PracticeBackupExport {
+    public func verifySavedCopy(at url: URL) throws -> VerifiedBackupExport {
+        try Task.checkCancellation()
+        let written = try PracticeBackupFile.read(url)
+        guard written.contentHash == contentHash else { throw PracticeBackupError.damaged }
+        try Task.checkCancellation()
+        return VerifiedBackupExport(practiceID: practiceID, date: summary.date)
+    }
 }
 
 // Version 1 stores the product's local record streams. Relations, stream-local
@@ -285,6 +301,55 @@ private struct BackupTable: Codable {
         let replacements = Set(replacementBytes)
         let omitted = zip(rows, previousBytes).compactMap { replacements.contains($0.1) ? nil : $0.0 }
         return omitted.isEmpty ? nil : Self(columns: columns, rows: omitted)
+    }
+}
+
+extension PreservedWorkContext {
+    /// The replacement can omit the entire client or visit. Read the original
+    /// identifiers and times directly from the archived rows, without replay.
+    mutating func addHistory(_ data: Data) throws {
+        struct History: Decodable {
+            let appointment_op: BackupTable?
+            let appointment_parent: BackupTable?
+            let client_profile_op: BackupTable?
+            let standing_slot: BackupTable?
+        }
+        let history = try JSONDecoder().decode(History.self, from: data)
+        func rows(_ table: BackupTable?) throws -> [[String: BackupValue]] {
+            guard let table else { return [] }
+            guard Set(table.columns).count == table.columns.count else { throw PracticeBackupError.damaged }
+            return try table.rows.map { values in
+                guard values.count == table.columns.count else { throw PracticeBackupError.damaged }
+                return Dictionary(uniqueKeysWithValues: zip(table.columns, values))
+            }
+        }
+        func uuid(_ value: BackupValue?) throws -> UUID {
+            guard case .string(let text) = value, let id = UUID(uuidString: text) else { throw PracticeBackupError.damaged }
+            return id
+        }
+        for row in try rows(history.client_profile_op) {
+            guard case .string(let name) = row["name"] else { throw PracticeBackupError.damaged }
+            names[try uuid(row["client_id"])] = name
+        }
+        for row in try rows(history.standing_slot) {
+            slots[try uuid(row["id"])] = try uuid(row["client_id"])
+        }
+        let parents = try Set(rows(history.appointment_parent).map { try uuid($0["parent_id"]) })
+        var archived: [UUID: Visit] = [:]
+        for row in try rows(history.appointment_op) {
+            guard case .string(let day) = row["civil_date"], case .integer(let minute) = row["minute_of_day"],
+                  case .integer(let duration) = row["duration"], case .string(let identifier) = row["time_zone"],
+                  let zone = TimeZone(identifier: identifier) else { throw PracticeBackupError.damaged }
+            let time = try AppointmentTime(civilDate: day, minuteOfDay: Int(minute), zone: zone, duration: Int(duration))
+            var group: String?
+            if case .string(let roster) = row["group_roster"] {
+                group = try JSONDecoder().decode(GroupRoster.self, from: Data(roster.utf8)).name
+            }
+            var visit = try Visit(id: uuid(row["appointment_id"]), clientID: uuid(row["client_id"]), group: group, time: time)
+            if case .string(let kind) = row["kind"] { visit.skippedMissingTime = kind == BookingOperation.Kind.skipMissingTime.rawValue }
+            archived[try uuid(row["id"])] = visit
+        }
+        index(archived, parents: parents)
     }
 }
 
@@ -1186,12 +1251,16 @@ extension PracticeStore {
     }
 
     public func acknowledgeBackupExport(_ draft: PracticeBackupExport, from url: URL) throws {
-        let written = try PracticeBackupFile.read(url)
-        guard written.contentHash == draft.contentHash else { throw PracticeBackupError.damaged }
-        let date = draft.summary.date.timeIntervalSince1970
+        try acknowledgeBackupExport(draft.verifySavedCopy(at: url))
+    }
+
+    public func acknowledgeBackupExport(_ verified: VerifiedBackupExport) throws {
+        try Task.checkCancellation()
+        let date = verified.date.timeIntervalSince1970
         try db.write { db in
             try db.execute(sql: "UPDATE backup_state SET verified_at = MAX(COALESCE(verified_at, ?), ?) WHERE practice_id = ?",
-                           arguments: [date, date, draft.practiceID])
+                           arguments: [date, date, verified.practiceID])
+            guard db.changesCount == 1 else { throw PracticeSyncError.headChanged }
         }
     }
 
@@ -1267,6 +1336,11 @@ extension PracticeStore {
         let byID = Dictionary(uniqueKeysWithValues: bookings.map { ($0.id, $0) })
         let visitIDs = Set(bookings.map(\.appointmentID))
         for booking in bookings {
+            if booking.kind == .skipMissingTime {
+                guard booking.standingSlotID != nil, booking.occurrenceDate != nil,
+                      booking.predecessors.allSatisfy({ byID[$0]?.kind == .withdraw }) else { throw PracticeBackupError.damaged }
+                try validateScheduleIdentity(booking, matching: nil, in: db)
+            }
             guard booking.time.zone == timeZone,
                   booking.predecessors.allSatisfy({ byID[$0]?.appointmentID == booking.appointmentID }),
                   booking.chosenOperationID.map(booking.predecessors.contains) ?? true else {

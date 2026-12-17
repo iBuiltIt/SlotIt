@@ -63,6 +63,53 @@ import Testing
     #expect(try store.appointments() == [existing])
 }
 
+@Test func overnightRepeatAppearsOnBothDaysButOnlyOnceInHistory() throws {
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+    let start = try AppointmentTime(civilDate: "2026-12-24", minuteOfDay: 1410, zone: zone, duration: 60)
+    let last = try AppointmentTime(civilDate: "2026-12-31", minuteOfDay: 1410, zone: zone, duration: 60)
+    let store = try PracticeStore(url: directory.appending(path: "Practice.sqlite"), initialTimeZone: zone, now: { start.start })
+    let client = try store.addClient(name: "Jamie Example")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: start)
+    let visit = try #require(slot.visit(on: last.start))
+    for date in [last.start, last.end] {
+        #expect(try store.previewStandingBookings(intersectingDay: date).map(\.visit) == [visit])
+    }
+    let rows = try store.sessionVisits(for: client.id, projecting: [last.start, last.end])
+    #expect(rows.map(\.id) == [visit.id])
+    #expect(try store.appointments().isEmpty)
+    _ = try store.bookStandingVisits([visit])
+    #expect(try store.previewStandingBookings(intersectingDay: last.end).isEmpty)
+    #expect(try store.sessionVisits(for: client.id, projecting: [last.start, last.end]).map(\.id) == [visit.id])
+}
+
+@Test func clockGapSkipSurvivesBackupWithoutReservingTheDate() throws {
+    let source = VacancyPractice()
+    let target = VacancyPractice()
+    let zone = try #require(TimeZone(identifier: "America/Vancouver"))
+    let store = try PracticeStore(url: source.database, initialTimeZone: zone)
+    let first = try AppointmentTime(civilDate: "2026-03-01", minuteOfDay: 150, zone: zone, duration: 60)
+    let noon = try AppointmentTime(civilDate: "2026-03-08", minuteOfDay: 720, zone: zone, duration: 60)
+    let client = try store.addClient(name: "Robin Example")
+    let slot = try store.addStandingSlot(clientID: client.id, startingAt: first)
+    let gap = try #require(slot.visit(on: noon.start))
+    try store.cancelStandingVisit(slotID: slot.id, on: noon.start, reason: "Skip", expectedProposal: gap)
+    let booked = try store.book(clientID: client.id, at: noon)
+    let file = source.directory.appending(path: "Practice.json")
+    _ = try store.exportBackup(to: file)
+    let restored = try PracticeStore(url: target.database, initialTimeZone: zone)
+    try restored.restoreBackup(restored.previewRestore(from: file))
+    #expect(try restored.appointments() == [booked])
+    let skip = try #require(restored.bookingStates().first { $0.id == gap.id })
+    #expect(skip.skippedMissingTime && skip.canRestoreStandingProposal && skip.occupiedTimes.isEmpty)
+    try restored.restoreSkippedStandingVisit(gap, expectedHeads: skip.headIDs)
+    #expect(try restored.projectedStandingVisits(on: noon.start) == [gap])
+    let calendar = try restored.standingCalendar(on: [noon.start])
+    #expect(calendar.unblocked == [gap])
+    #expect(calendar.blocked.isEmpty)
+}
+
 @Test func weeklyVisitKeepsWallTimeAcrossDaylightSaving() throws {
     let zone = try #require(TimeZone(identifier: "America/Vancouver"))
     let client = Client(id: UUID(), name: "Jamie Example")

@@ -2,9 +2,14 @@ import SlotItDomain
 import SlotItStore
 import SwiftUI
 
+enum SessionNoteEditTarget: Sendable {
+    case booking(UUID)
+    case proposal(StandingVisit)
+}
+
 struct SessionNoteComparisonAccess: Sendable {
     struct Edit: Sendable {
-        let visitID: UUID
+        let target: SessionNoteEditTarget
         let expectedRevisionID: UUID?
         let draftID: UUID?
         let text: String

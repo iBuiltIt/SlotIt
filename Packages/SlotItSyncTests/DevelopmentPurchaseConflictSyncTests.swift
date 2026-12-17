@@ -425,6 +425,59 @@ struct DevelopmentPurchaseConflictSyncTests {
         try await restored.checkCaughtUp()
     }
 
+    @Test func disbandedGroupKeepsSettledAndDisputedReceiptsAfterAssignment() async throws {
+        let fixture = try await DevelopmentProfileCloudFixture(maximumPeople: 2)
+        let (id, root) = try await recordReceipt(in: fixture, for: .group)
+        let groupID = root.groupID
+        let store = fixture.first.store
+        let otherID = UUID()
+        let other = try corrected(root, date: "2026-12-02")
+        try store.recordPackagePurchase(other, for: .group(groupID), id: otherID)
+        func deliverToSecond() async throws {
+            let batch = try await fixture.upload(fixture.first)
+            try await fixture.fetch(batch.map(\.operation.id), on: fixture.second)
+        }
+        try await deliverToSecond()
+        try store.movePackageCredit(from: .group(groupID), to: fixture.clientID, package: root.package,
+                                    sessions: 4, expectedBalance: 4)
+        try await deliverToSecond()
+        try store.disbandGroup(store.previewGroupDisband(groupID: groupID))
+        try await deliverToSecond()
+        try await fixture.checkCaughtUp()
+        let base = try store.packagePurchaseVersion(id: id)
+        let first = try corrected(root, price: root.sessionPrice + 100)
+        let second = try corrected(root, price: root.sessionPrice + 200)
+        let firstID = UUID(), secondID = UUID()
+        _ = try await upload(first, id: firstID, for: id, from: base, on: fixture.first, in: fixture)
+        _ = try await upload(second, id: secondID, for: id, from: base, on: fixture.second, in: fixture)
+        try await fixture.fetch([secondID], on: fixture.first)
+        try await fixture.fetch([firstID], on: fixture.second)
+        for peer in [fixture.first, fixture.second] {
+            let finances = try peer.store.groupFinances(groupID: groupID)
+            #expect(try peer.store.disbandedClientGroups().map(\.id) == [groupID])
+            #expect(finances.balances[root.package] == 0)
+            #expect(finances.purchases.map(\.id) == [.transaction(otherID), .transaction(id)])
+            #expect(finances.purchases.first?.activity == .packagePurchase(other))
+            #expect(finances.conflicts.map(\.purchaseID) == [id])
+            guard case .packagePurchaseNeedsReview = finances.purchases.last?.activity else {
+                Issue.record("The disputed receipt needs a review label")
+                return
+            }
+        }
+        let review = try #require(try store.groupFinances(groupID: groupID).conflicts.first)
+        _ = try store.resolvePackagePurchaseConflict(review, keeping: secondID)
+        let resolution = try await fixture.upload(fixture.first)
+        try await fixture.fetch(resolution.map(\.operation.id), on: fixture.second)
+        for peer in [fixture.first, fixture.second] {
+            let finances = try peer.store.groupFinances(groupID: groupID)
+            #expect(finances.conflicts.isEmpty)
+            #expect(finances.purchases.last?.activity == .packagePurchase(second))
+            #expect(finances.balances[root.package] == 0)
+            #expect(try peer.store.soloPackages(clientID: fixture.clientID).balances[root.package] == 4)
+        }
+        try await fixture.checkCaughtUp()
+    }
+
     @Test func choosingAGroupReceiptDateDoesNotCreateAnotherGroupCreditSource() async throws {
         let fixture = try await DevelopmentProfileCloudFixture(maximumPeople: 2)
         let (id, root) = try await recordReceipt(in: fixture, for: .group)

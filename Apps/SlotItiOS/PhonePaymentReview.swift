@@ -16,7 +16,7 @@ struct PhonePaymentReview: View {
     @State private var confirmation: Confirmation?
     @State private var confirmationSaving = false
     @State private var refreshing = false
-    @State private var loadFailed = false
+    @State private var loadError: String?
     @State private var request = 0
     @State private var notice: String?
     @State private var error: String?
@@ -53,20 +53,21 @@ struct PhonePaymentReview: View {
                     Text(visitTime).foregroundStyle(.secondary)
                 }
                 if let notice { Text(notice).foregroundStyle(.secondary) }
-                if loadFailed {
+                if let loadError {
                     Section {
-                        Button("Try Again") { reload() }
+                        Text(loadError)
+                        Button("Try Again") { reload(message: notice) }
                     }
                 }
                 if let snapshot {
-                    if snapshot.lines.isEmpty && !loadFailed {
+                    if snapshot.lines.isEmpty && loadError == nil {
                         Text("No payment is due for this visit.").foregroundStyle(.secondary)
                     }
                     let identities = phoneGroupIdentities(snapshot.profiles)
                     ForEach(snapshot.lines) { line in
                         paymentSection(line, detail: identities[line.account.id])
                     }
-                } else if !loadFailed {
+                } else if loadError == nil {
                     ProgressView("Checking payment")
                 }
             }
@@ -85,9 +86,9 @@ struct PhonePaymentReview: View {
         .sheet(item: $presented, onDismiss: { reload(message: notice) }) { sheet in
             switch sheet.content {
             case .purchase(let source):
-                PhonePaymentPurchaseEditor(practice: practice, appointment: appointment, source: source, onPurchaseEdit: onPurchaseEdit,
+                PhonePaymentPurchaseEditor(practice: practice, source: source, onPurchaseEdit: onPurchaseEdit,
                                            didSave: { message in
-                                               if case .record(let line, _) = source { applyPurchasedSession(line, fallback: message) }
+                                               if case .record(let line, _) = source { applyPurchasedSession(line) }
                                                else { changed(message) }
                                            }, reviewChanged: reload)
             case .payer(let line):
@@ -129,17 +130,16 @@ struct PhonePaymentReview: View {
                 if let detail {
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
-                Text(accountDescription(line)).font(.subheadline).foregroundStyle(.secondary)
-                Text(creditDescription(line))
-                if line.noChargeGuests > 0 {
-                    Text(line.noChargeGuests == 1 ? "1 guest attended at no charge." :
-                            "\(line.noChargeGuests) guests attended at no charge.")
+                Text(line.accountDescription(for: appointment)).font(.subheadline).foregroundStyle(.secondary)
+                Text(line.creditDescription(locale: locale))
+                if let guests = line.noChargeGuestDescription {
+                    Text(guests)
                         .foregroundStyle(.secondary)
                 }
             }
-            if line.status == .needsPayment || line.status == .overage {
+            if !line.paymentOnHold && (line.status == .needsPayment || line.status == .overage) {
                 paymentActions(line)
-                    .disabled(loadFailed || refreshing || confirmationSaving)
+                    .disabled(loadError != nil || refreshing || confirmationSaving)
             }
         } header: {
             Text(line.name)
@@ -150,20 +150,18 @@ struct PhonePaymentReview: View {
     private func paymentActions(_ line: VisitPaymentLine) -> some View {
         if let settlement = line.settlement {
             Button("Apply Prepaid Session") {
-                confirmation = Confirmation(payer: line.name, text: creditDescription(line),
+                confirmation = Confirmation(payer: line.name, text: line.creditDescription(locale: locale, context: .confirmation),
                                             settlement: settlement, waiver: false)
             }
             .accessibilityLabel("Apply Prepaid Session for \(line.name)")
             .accessibilityIdentifier("apply-prepaid-session")
-        } else if !line.requiresPayer && line.dropInPayment == nil {
+        } else if line.canRecordPurchase {
             Button("Record Purchase…") { openPurchase(for: line) }
                 .accessibilityLabel("Record Purchase for \(line.name)")
         }
         if let waiver = line.waiver, line.dropInPayment?.base == nil {
             Button("Waive Overage…") {
-                let text = line.used.map { "Keep the session already used from \(phonePurchasePackageLabel($0))." }
-                    ?? "Close the overage for this visit."
-                confirmation = Confirmation(payer: line.name, text: text, settlement: .overage(waiver), waiver: true)
+                confirmation = Confirmation(payer: line.name, text: line.waiverDescription, settlement: .overage(waiver), waiver: true)
             }
         }
         if !line.alternatePayers.isEmpty {
@@ -188,52 +186,10 @@ struct PhonePaymentReview: View {
         }
     }
 
-    private func accountDescription(_ line: VisitPaymentLine) -> String {
-        let title: String
-        switch line.account {
-        case .group, .groupBuyer: title = "Group visit"
-        case .personal: title = line.isHost && appointment.group != nil ? "Group visit" : "Personal balance"
-        }
-        guard line.status != .noCharge else { return title }
-        let count = line.required.people
-        let length = line.required.duration == appointment.time.duration ? "" : " · \(line.required.duration) min charged"
-        return "\(title) · \(count) \(count == 1 ? "person" : "people") billed\(length)"
-    }
-
-    private func creditDescription(_ line: VisitPaymentLine) -> String {
-        let available = line.available.map { package in
-            let label = phonePurchasePackageLabel(package)
-            return line.availableOwnerName.map { "\($0)’s \(label) package" } ?? label
-        }
-        let used = line.used.map { phonePurchasePackageLabel($0) }
-        switch line.status {
-        case .noCharge: return "No charge."
-        case .waived:
-            return used.map { "Overage waived. Used 1 session from \($0)." } ?? "Overage waived."
-        case .covered:
-            if let upgrade = line.upgrade {
-                let total = phonePurchaseMoney(upgrade.quote.charge, currency: upgrade.quote.currency, locale: locale)
-                return "Used one \(upgrade.base.people)-person session and recorded a \(total) upgrade."
-            }
-            return used.map { "Used 1 session from \($0)." } ?? "Payment applied."
-        case .needsPayment:
-            if line.requiresPayer { return "Choose who pays for this visit." }
-            if available == nil, let base = line.dropInPayment?.base {
-                return "No prepaid session covers the full visit. A \(base.people)-person session is available."
-            }
-            return available.map { "Use 1 session from \($0)." } ?? "No eligible prepaid sessions."
-        case .overage:
-            guard let used else { return "Overage needs review." }
-            if let available { return "Return 1 session to \(used) and use 1 from \(available)." }
-            return "Used 1 session from \(used). No prepaid session covers the full visit."
-        }
-    }
-
     private func openPurchase(for line: VisitPaymentLine) {
         do {
             let current = try practice.store.reviewVisitPayment(for: appointment)
-            guard let payment = current.first(where: { $0.id == line.id }), !payment.requiresPayer,
-                  payment.status == .needsPayment || payment.status == .overage else {
+            guard let payment = current.first(where: { $0.matchesReview(line) }), payment.canRecordPurchase else {
                 reload(message: "The payer or payment changed. Review this visit again.")
                 return
             }
@@ -248,36 +204,27 @@ struct PhonePaymentReview: View {
         }
     }
 
-    private func applyPurchasedSession(_ line: VisitPaymentLine, fallback: String) {
+    private func applyPurchasedSession(_ line: VisitPaymentLine) {
+        let outcome = VisitPurchaseApplication.finish(line, read: {
+            try practice.store.reviewVisitPayment(for: appointment)
+        }, apply: { try apply($0, operationID: UUID()) })
         didSave()
-        do {
-            let updated = try practice.store.reviewVisitPayment(for: appointment)
-            guard let current = updated.first(where: { $0.account == line.account && $0.isHost == line.isHost }),
-                  let settlement = current.settlement else {
-                reload(message: fallback)
-                return
+        if outcome == .complete { dismiss() }
+        else { reload(message: outcome.message) }
+    }
+
+    private func apply(_ settlement: VisitPaymentLine.Settlement, operationID: UUID) throws {
+        switch settlement {
+        case .solo(let preview):
+            try practice.store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
+                replacement: preview.replacement, note: "Applied prepaid session", expectedBookingHeads: preview.bookingHeads,
+                expectedImpact: preview.impact, id: operationID)
+        case .shared(let session, let preview):
+            if case .review = try practice.store.saveGroupAttendance(preview, in: session, id: operationID) {
+                throw VisitDropInPaymentError.reviewChanged
             }
-            switch settlement {
-            case .solo(let preview):
-                try practice.store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
-                    replacement: preview.replacement, note: "Applied prepaid session", expectedBookingHeads: preview.bookingHeads,
-                    expectedImpact: preview.impact, id: UUID())
-            case .shared(let session, let preview):
-                if case .review = try practice.store.saveGroupAttendance(preview, in: session, id: UUID()) {
-                    reload(message: "The available sessions changed. Review the updated payment.")
-                    return
-                }
-            case .overage(let preview):
-                try practice.store.saveGroupOverages(preview)
-            }
-            let after = try practice.store.reviewVisitPayment(for: appointment)
-            if after.allSatisfy({ $0.status != .needsPayment && $0.status != .overage }) {
-                dismiss()
-            } else {
-                changed("Purchase recorded and 1 session applied to this visit.")
-            }
-        } catch {
-            reload(message: fallback)
+        case .overage(let preview):
+            try practice.store.saveGroupOverages(preview)
         }
     }
 
@@ -302,34 +249,22 @@ struct PhonePaymentReview: View {
             }
             guard !Task.isCancelled, attempt == request else { return }
             snapshot = current
-            loadFailed = false
+            loadError = nil
             refreshing = false
         } catch {
             guard !Task.isCancelled, attempt == request else { return }
-            notice = phonePaymentError(error)
-            loadFailed = true
+            loadError = phonePaymentError(error)
+            snapshot = nil
             refreshing = false
         }
     }
 
     private func settle(_ action: Confirmation) {
-        guard !loadFailed, !refreshing, !confirmationSaving else { return }
+        guard loadError == nil, !refreshing, !confirmationSaving else { return }
         confirmationSaving = true
         defer { confirmationSaving = false }
         do {
-            switch action.settlement {
-            case .solo(let preview):
-                try practice.store.correctAttendance(appointmentID: preview.appointmentID, expectedHeads: preview.outcomeHeads,
-                    replacement: preview.replacement, note: "Applied prepaid session", expectedBookingHeads: preview.bookingHeads,
-                    expectedImpact: preview.impact, id: action.operationID)
-            case .shared(let session, let preview):
-                if case .review = try practice.store.saveGroupAttendance(preview, in: session, id: action.operationID) {
-                    reload(message: "The available sessions changed. Review the updated payment.")
-                    return
-                }
-            case .overage(let preview):
-                try practice.store.saveGroupOverages(preview)
-            }
+            try apply(action.settlement, operationID: action.operationID)
             changed(action.waiver ? "Overage waived for \(action.payer)." : "Prepaid session applied for \(action.payer).")
         } catch {
             if phonePaymentNeedsFreshReview(error) {

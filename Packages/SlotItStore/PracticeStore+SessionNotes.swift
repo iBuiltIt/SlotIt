@@ -11,7 +11,36 @@ public struct CalendarSessionNotes: Equatable, Sendable {
     public let previous: [UUID: PreviousSessionNote]
 }
 
+public enum SessionNoteDraftVisit: Equatable, Sendable {
+    case booking(Appointment)
+    case proposal(StandingVisit)
+}
+
 extension PracticeStore {
+    /// An existing booking follows its identity through moves. A draft for an
+    /// unbooked repeat can only book the exact occurrence the owner reviewed.
+    public func sessionNoteDraftVisit(visitID: UUID, slotID: UUID?, start: Date, duration: Int,
+                                      expectedRevisionID: UUID?) throws -> SessionNoteDraftVisit? {
+        try db.read { db in
+            let note = try SessionNoteRecords.current(for: visitID, in: db)[visitID]
+            guard note?.revisionID == expectedRevisionID else { return nil }
+            if let slotID {
+                let validation = try bookingValidation(in: db)
+                guard validation.states[visitID] == nil,
+                      let visit = validation.schedule.visits(on: start, during: validation.absences)
+                        .first(where: { $0.id == visitID && $0.slot.id == slotID }),
+                      visit.time?.start == start, visit.time?.duration == duration,
+                      try standingBookingPreview(visit, using: validation, in: db).issue == nil
+                else { return nil }
+                return .proposal(visit)
+            }
+            guard let state = try bookingStates(in: db).first(where: { $0.id == visitID }),
+                  state.canEdit, state.overlappingBookingIDs.isEmpty, let time = state.time else { return nil }
+            let client = try Self.client(withID: state.clientID, in: db)
+            return .booking(Appointment(id: visitID, client: client, time: time, group: state.group))
+        }
+    }
+
     func currentSessionNotes(in db: Database) throws -> [UUID: SessionNote] {
         try projectionCache?.refresh(in: db)
         if let cached = projectionCache?.notes { return cached }
@@ -20,13 +49,14 @@ extension PracticeStore {
         return notes
     }
 
-    public func calendarSessionNotes(for appointments: [Appointment], proposals: [StandingVisit]) throws -> CalendarSessionNotes {
+    public func calendarSessionNotes(for appointments: [Appointment], proposals: [StandingVisit],
+                                     includingPrevious: Bool = true) throws -> CalendarSessionNotes {
         try db.read { db in
             let notes = try currentSessionNotes(in: db)
             let bookedIDs = Set(appointments.map(\.id))
             let visibleIDs = bookedIDs.union(proposals.map(\.id))
             let current = notes.filter { visibleIDs.contains($0.key) }
-            guard notes.values.contains(where: { $0.text != nil }) else {
+            guard includingPrevious, notes.values.contains(where: { $0.text != nil }) else {
                 return CalendarSessionNotes(current: current, previous: [:])
             }
 
@@ -71,9 +101,11 @@ extension PracticeStore {
     }
 
     public func bookStandingVisit(_ selected: StandingVisit, withSessionNote text: String,
-                                  expectedRevisionID: UUID?, completingDraft draftID: UUID? = nil) throws -> Appointment {
+                                  expectedRevisionID: UUID?, completingDraft draftID: UUID? = nil,
+                                  inBoundPractice binding: PracticeSyncBinding? = nil) throws -> Appointment {
         guard let text = SessionNote.content(text) else { throw BookingError.invalidOperation }
         return try db.write { db in
+            if let binding { try PracticeBookingSync.requireActiveBinding(binding, in: db) }
             let visit = try matchingStandingVisit(selected, in: db)
             let appointment = try commit(visit, requireSelectedTime: true, in: db)
             guard appointment.group == visit.slot.group?.roster else { throw BookingError.appointmentChanged }

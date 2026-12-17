@@ -525,7 +525,7 @@ private extension ClientProfileConflictRecords {
 
         private static func targetLabel(_ target: ClientReference.Target) -> String {
             switch target {
-            case .desktopFile: "On the Mac where it was linked"
+            case .desktopFile: "Linked file"
             case .web(let url): url.absoluteString
             }
         }

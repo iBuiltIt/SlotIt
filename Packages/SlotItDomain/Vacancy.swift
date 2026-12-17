@@ -103,7 +103,7 @@ public struct StandingSchedule: Sendable {
     private let bookedIDs: Set<UUID>
     private let bookingStates: [UUID: BookingState]
     private let occupiedTimes: [(id: UUID, time: AppointmentTime)]
-    private let trainerBlocks: [TrainerBlock]
+    package let trainerBlocks: [TrainerBlock]
     public init(slots: [StandingSlot], bookings: [Appointment], trainerBlocks: [TrainerBlock] = [],
                 bookingStates: [BookingState] = []) {
         self.slots = slots
@@ -124,6 +124,22 @@ public struct StandingSchedule: Sendable {
 
     public func visitsNeedingNewTime(on day: Date, during absences: [ClientAbsence]) -> [StandingVisit] {
         visitsBeforeTrainerBlocks(on: day, during: absences).filter(isBlocked)
+    }
+
+    package func calendarVisits(on days: [Date], during absences: [ClientAbsence])
+        -> (unblocked: [StandingVisit], blocked: [StandingVisit]) {
+        var unblocked: [StandingVisit] = []
+        var blocked: [StandingVisit] = []
+        for day in days {
+            for visit in visitsBeforeTrainerBlocks(on: day, during: absences) {
+                if isBlocked(visit) {
+                    blocked.append(visit)
+                } else {
+                    unblocked.append(visit)
+                }
+            }
+        }
+        return (unblocked, blocked)
     }
 
     package func includesSessionNoteTarget(_ visit: StandingVisit, during absences: [ClientAbsence]) -> Bool {
@@ -251,8 +267,7 @@ public struct StandingSchedule: Sendable {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = time.zone
         // Include earlier starts that can still occupy part of this interval.
-        let startDay = calendar.startOfDay(for: time.start)
-        guard var day = calendar.date(byAdding: .day, value: -1, to: startDay) else { return nil }
+        var day = calendar.startOfDay(for: time.start.addingTimeInterval(-24 * 60 * 60))
         while let bounds = calendar.dateInterval(of: .day, for: day), bounds.start < time.end {
             if let visit = visitsOn(day).first(where: {
                 $0.time?.overlaps(time) == true && $0.id != id

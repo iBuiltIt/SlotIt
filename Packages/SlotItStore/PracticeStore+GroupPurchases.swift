@@ -23,6 +23,14 @@ public enum PackagePurchaseAccount: Hashable, Sendable {
     }
 }
 
+public struct GroupFinances: Sendable {
+    public let purchases: [SessionLogEntry]
+    public let balances: [GroupPackage: Int]
+    public let conflicts: [PackagePurchaseConflictReview]
+    public let openOverages: Int
+    public let adjustments: [GroupOverageAdjustment]
+}
+
 extension PracticeStore {
     private enum PurchaseTarget {
         case member(UUID, personal: Bool)
@@ -142,23 +150,45 @@ extension PracticeStore {
         try groupPackages(groupID: groupID).history
     }
 
-    public func groupSessionUpgrades(groupID: UUID) throws -> [SessionLogEntry] {
+    /// Group-owned receipts and visit adjustments from one ledger revision, even after disbanding.
+    public func groupFinances(groupID: UUID) throws -> GroupFinances {
         try db.read { db in
-            try ledgerSnapshot(db).visitUpgrades.filter { $0.upgrade.quote.groupID == groupID }
-                .sorted { ($0.upgrade.quote.date, $0.entry.recordedAt, $0.entry.id.uuidString) >
-                    ($1.upgrade.quote.date, $1.entry.recordedAt, $1.entry.id.uuidString) }
-                .map { entry, upgrade in
-                    SessionLogEntry(id: .transaction(entry.id), date: upgrade.quote.date, activity: .sessionUpgrade(upgrade))
-                }
+            let snapshot = try ledgerSnapshot(db)
+            let packages = groupPackages(groupID: groupID, snapshot: snapshot)
+            let receipts = packages.history.map { record in
+                SessionLogEntry(id: .transaction(record.id), date: record.purchase.date,
+                                activity: record.needsReview ? .packagePurchaseNeedsReview(record.purchase)
+                                    : .packagePurchase(record.purchase))
+            }
+            let upgrades = groupSessionUpgrades(groupID: groupID, snapshot: snapshot)
+            let overages = snapshot.groupOverageSummary(groupID: groupID)
+            return GroupFinances(purchases: (receipts + upgrades).sorted { $0.date > $1.date },
+                                 balances: packages.balances,
+                                 conflicts: packages.history.compactMap { snapshot.packagePurchaseConflict(id: $0.id) },
+                                 openOverages: overages.openCount, adjustments: overages.history)
         }
     }
 
-    public func groupPackages(groupID: UUID) throws -> (history: [GroupPurchaseRecord], balances: [GroupPackage: Int]) {
-        try db.read { db in
-            let snapshot = try ledgerSnapshot(db)
-            return packageHistory(snapshot.groupPurchases.filter { $0.purchase.groupID == groupID }) {
-                snapshot.groupAttendance.remaining(in: $0)
+    public func groupSessionUpgrades(groupID: UUID) throws -> [SessionLogEntry] {
+        try db.read { try groupSessionUpgrades(groupID: groupID, snapshot: ledgerSnapshot($0)) }
+    }
+
+    private func groupSessionUpgrades(groupID: UUID, snapshot: LedgerSnapshot) -> [SessionLogEntry] {
+        snapshot.visitUpgrades.filter { $0.upgrade.quote.groupID == groupID }
+            .sorted { ($0.upgrade.quote.date, $0.entry.recordedAt, $0.entry.id.uuidString) >
+                ($1.upgrade.quote.date, $1.entry.recordedAt, $1.entry.id.uuidString) }
+            .map { entry, upgrade in
+                SessionLogEntry(id: .transaction(entry.id), date: upgrade.quote.date, activity: .sessionUpgrade(upgrade))
             }
+    }
+
+    public func groupPackages(groupID: UUID) throws -> (history: [GroupPurchaseRecord], balances: [GroupPackage: Int]) {
+        try db.read { try groupPackages(groupID: groupID, snapshot: ledgerSnapshot($0)) }
+    }
+
+    private func groupPackages(groupID: UUID, snapshot: LedgerSnapshot) -> (history: [GroupPurchaseRecord], balances: [GroupPackage: Int]) {
+        packageHistory(snapshot.groupPurchases.filter { $0.purchase.groupID == groupID }) {
+            snapshot.groupAttendance.remaining(in: $0)
         }
     }
 
@@ -180,10 +210,6 @@ extension PracticeStore {
         snapshot.soloPurchases.mapValues { purchases in
             packageBalances(purchases) { snapshot.remainingSoloSessions(in: $0) }
         }
-    }
-
-    public func balanceSnapshot() throws -> (sessions: [UUID: SessionBalance], packages: [UUID: [GroupPackage: Int]]) {
-        try db.read { try balanceSnapshot(in: $0, ledger: ledgerSnapshot($0)) }
     }
 
     func balanceSnapshot(in db: Database, ledger: LedgerSnapshot) throws -> (sessions: [UUID: SessionBalance], packages: [UUID: [GroupPackage: Int]]) {
@@ -302,9 +328,13 @@ extension PracticeStore {
 
     @discardableResult
     public func recordPackagePurchase(_ purchase: GroupPackagePurchase, for account: PackagePurchaseAccount,
-                                      id: UUID = UUID()) throws -> GroupPurchaseSaveResult {
+                                      id: UUID = UUID(), forVisit line: VisitPaymentLine? = nil) throws -> GroupPurchaseSaveResult {
         guard purchase.groupID == account.id else { throw ClientGroupError.groupChanged }
-        return try recordGroupPurchase(purchase, target: .account(account), id: id)
+        if let line, line.account != account {
+            guard case .group(let group) = line.account, case .groupBuyer(let selected, _) = account,
+                  selected == group else { throw VisitDropInPaymentError.reviewChanged }
+        }
+        return try recordGroupPurchase(purchase, target: .account(account), id: id, forVisit: line)
     }
 
     @discardableResult
@@ -317,7 +347,8 @@ extension PracticeStore {
     }
 
     private func recordGroupPurchase(_ purchase: GroupPackagePurchase, target: PurchaseTarget,
-                                     id: UUID, binding: PracticeSyncBinding? = nil) throws -> GroupPurchaseSaveResult {
+                                     id: UUID, binding: PracticeSyncBinding? = nil,
+                                     forVisit line: VisitPaymentLine? = nil) throws -> GroupPurchaseSaveResult {
         try db.write { db in
             if let binding {
                 try PracticeBookingSync.requireActiveBinding(binding, in: db)
@@ -343,6 +374,13 @@ extension PracticeStore {
                     try Self.requireConnectedPersonalPurchaseReceipt(id, for: binding, in: db)
                 }
                 return .recorded
+            }
+            // Check after exact retries, in the same transaction that writes a new receipt.
+            if let line {
+                guard line.canRecordPurchase, let appointment = line.revision?.appointment,
+                      try reviewVisitPayment(for: appointment, snapshot: snapshot, in: db)
+                        .contains(where: { $0.matchesReview(line) && $0.canRecordPurchase })
+                else { throw VisitDropInPaymentError.reviewChanged }
             }
             if let binding {
                 guard id != binding.practiceID, try !Self.containsBaselineOperationID(id, in: db),

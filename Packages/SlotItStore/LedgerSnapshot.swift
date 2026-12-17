@@ -499,13 +499,6 @@ struct LedgerSnapshot {
         return groupAttendance.remaining(in: record, excluding: appointmentID)
     }
 
-    func eligiblePersonalPurchase(clientID: UUID, duration: Int, excluding appointmentID: UUID? = nil) -> GroupPurchaseRecord? {
-        GroupPurchaseRecord.eligiblePurchase(in: soloPurchases[clientID, default: []], ownerID: clientID,
-                                            duration: duration, headcount: 1) {
-            remainingSoloSessions(in: $0, excluding: appointmentID)
-        }
-    }
-
     func matchingPersonalSessions(for clientID: UUID, duration: Int, headcount: Int,
                                   excluding appointmentID: UUID, reserving reservedPurchases: [UUID] = []) -> Int {
         let purchases = soloPurchases[clientID, default: []].filter {

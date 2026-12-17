@@ -15,8 +15,8 @@ struct PhoneClientScreen: Hashable {
     enum Content {
         case history(Client, PhoneClientHistoryView.ReadingPosition)
         case group(ClientGroup, client: Client, past: Bool)
-        case purchases(Client, allowsEdits: Bool)
-        case purchase(UUID, GroupPackagePurchase, needsReview: Bool, buyerName: String, allowsEdits: Bool)
+        case purchases(PhonePurchaseOwner, allowsEdits: Bool)
+        case purchase(UUID, GroupPackagePurchase, needsReview: Bool, owner: PhonePurchaseOwner, allowsEdits: Bool)
     }
 
     let id = UUID()
@@ -167,12 +167,12 @@ struct PhoneClientsView: View {
                               canChange: client.isActive(on: today), dataRevision: dataRevision,
                               onOpenClient: openRelated, onOpenVisit: onOpenVisit,
                               onGroupEdit: { history?.record($0, $1) }, didChange: changed)
-        case .purchases(let client, let allowsEdits):
-            PhonePurchaseHistory(practice: practice, client: client, dataRevision: dataRevision,
+        case .purchases(let owner, let allowsEdits):
+            PhonePurchaseHistory(practice: practice, owner: owner, dataRevision: dataRevision,
                                  allowsEdits: allowsEdits, didChange: changed)
-        case .purchase(let id, let receipt, let needsReview, let buyerName, let allowsEdits):
+        case .purchase(let id, let receipt, let needsReview, let owner, let allowsEdits):
             PhonePurchaseDetails(practice: practice, purchaseID: id, initial: receipt,
-                                 needsReview: needsReview, buyerName: buyerName, allowsEdits: allowsEdits,
+                                 needsReview: needsReview, owner: owner, allowsEdits: allowsEdits,
                                  dataRevision: dataRevision, onEdit: { history?.record($0) }, didChange: changed)
         }
     }
@@ -314,6 +314,7 @@ private struct PhoneClientDetailView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dismiss) private var dismiss
     @State private var profile: ClientProfile
+    @State private var locations: [UUID: ClientFileLocation] = [:]
     @Environment(\.phoneAttentionClientIDs) private var attention
     private var needsAttention: Bool { attention.contains(profile.client.id) }
     @State private var sheet: ClientSheet?
@@ -527,11 +528,11 @@ private struct PhoneClientDetailView: View {
             Section("Notes") { Text(notes).textSelection(.enabled) }
         }
         if !files.isEmpty {
-            Section("Files") {
-                ForEach(files) { reference in
-                    LabeledContent(reference.label, value: "On your Mac")
-                }
+            PhoneClientFiles(practice: practice, profile: profile, files: files, locations: locations) { saved, receipt in
+                didChange(saved, receipt)
+                refresh += 1
             }
+            .disabled(loadFailed || profile.client.hasProfileConflict)
         }
         if !links.isEmpty {
             Section("Web Links") {
@@ -574,9 +575,17 @@ private struct PhoneClientDetailView: View {
         let id = profile.client.id
         let request = refresh
         do {
-            let latest = try await practice.reader.read { try $0.clientProfileForDisplay(id: id) }
+            let (latest, grants) = try await practice.reader.read { store in
+                let latest = try store.clientProfileForDisplay(id: id)
+                var grants: [UUID: ClientFileLocation] = [:]
+                for file in latest.details.references where file.target == .desktopFile {
+                    grants[file.id] = try store.clientFileLocator(clientID: id, referenceID: file.id)
+                }
+                return (latest, grants)
+            }
             guard !Task.isCancelled, request == refresh else { return }
             profile = latest
+            locations = grants
             loadFailed = false
         } catch {
             guard !Task.isCancelled, request == refresh else { return }

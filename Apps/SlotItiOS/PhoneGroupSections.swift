@@ -92,7 +92,7 @@ struct PhoneGroupDetails: View {
     @State private var disbanded = false
 
     private enum Sheet: String, Identifiable {
-        case edit, ownership, disband, assign, metadata
+        case edit, ownership, disband, assign, metadata, overages
         var id: Self { self }
     }
 
@@ -100,9 +100,9 @@ struct PhoneGroupDetails: View {
         let group: ClientGroup
         let past: Bool
         var profiles: [ClientProfile] = []
-        var unassigned: [GroupPackage: Int] = [:]
+        var finances: GroupFinances?
         var metadataReview: GroupMetadataReview?
-        var purchaseConflicts: [PackagePurchaseConflictReview] = []
+        var unassigned: [GroupPackage: Int] { finances?.balances.filter { $0.value > 0 } ?? [:] }
     }
 
     init(practice: PhonePractice, initial: ClientGroup, client: Client, past: Bool, canChange: Bool, dataRevision: Int,
@@ -162,9 +162,13 @@ struct PhoneGroupDetails: View {
                         .disabled(loadFailed)
                 }
             }
-            if !snapshot.purchaseConflicts.isEmpty {
+            if let finances = snapshot.finances, !finances.purchases.isEmpty {
                 Section("Purchases") {
-                    ForEach(snapshot.purchaseConflicts, id: \.purchaseID) { conflict in
+                    NavigationLink("Group Purchase History", value: PhoneClientDestination.detail(
+                        .purchases(.group(group), allowsEdits: true)
+                    ))
+                    .accessibilityIdentifier("group-purchase-history")
+                    ForEach(finances.conflicts, id: \.purchaseID) { conflict in
                         Button {
                             purchaseConflict = conflict
                         } label: {
@@ -177,6 +181,13 @@ struct PhoneGroupDetails: View {
                             }
                         }
                     }
+                }
+            }
+            if let finances = snapshot.finances, finances.openOverages > 0 || !finances.adjustments.isEmpty {
+                Section("Overages") {
+                    Button(finances.openOverages > 0 ? "Review Overage…" : "Overage History…") { sheet = .overages }
+                        .accessibilityIdentifier("group-overages")
+                        .disabled(loadFailed)
                 }
             }
             if mayEdit {
@@ -217,6 +228,9 @@ struct PhoneGroupDetails: View {
             case .assign:
                 PhoneGroupCreditAssignment(practice: practice, groupID: group.id, balances: snapshot.unassigned,
                                            profiles: snapshot.profiles, didSave: didChange)
+            case .overages:
+                PhoneGroupOverages(practice: practice, group: group, dataRevision: dataRevision,
+                                   adjustments: snapshot.finances?.adjustments ?? [], didSave: didChange)
             case .metadata:
                 if let review = snapshot.metadataReview {
                     GroupMetadataConflictReview(store: practice.store, review: review, revision: group.revisionID,
@@ -250,8 +264,7 @@ struct PhoneGroupDetails: View {
     }
 
     private func apply(_ saved: ClientGroup) {
-        snapshot = Snapshot(group: saved, past: past, profiles: snapshot.profiles, unassigned: snapshot.unassigned,
-                            purchaseConflicts: snapshot.purchaseConflicts)
+        snapshot = Snapshot(group: saved, past: past, profiles: snapshot.profiles, finances: snapshot.finances)
         didChange()
     }
 
@@ -274,14 +287,9 @@ struct PhoneGroupDetails: View {
                 guard let group = active ?? closed else {
                     throw ClientGroupError.groupChanged
                 }
-                let packages = try store.groupPackages(groupID: groupID)
-                let metadataReview = try store.reviewGroupMetadata(for: groupID)
-                let purchaseConflicts = try packages.history.filter(\.needsReview).compactMap {
-                    try store.reviewPackagePurchaseConflict(id: $0.id)
-                }
                 return Snapshot(group: group, past: closed != nil, profiles: try store.clientProfiles(),
-                                unassigned: packages.balances.filter { $0.value > 0 }, metadataReview: metadataReview,
-                                purchaseConflicts: purchaseConflicts)
+                                finances: try store.groupFinances(groupID: groupID),
+                                metadataReview: try store.reviewGroupMetadata(for: groupID))
             }
             guard !Task.isCancelled, request == refresh else { return }
             snapshot = read

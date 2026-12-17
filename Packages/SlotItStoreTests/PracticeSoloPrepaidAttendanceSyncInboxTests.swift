@@ -417,7 +417,8 @@ import Testing
             #expect(try restored.attendanceReview(appointmentID: loser.id).decision?.packagePayment == .needsPayment)
             #expect(try restored.attendanceReview(appointmentID: loser.id).headIDs == [decision.releaseID])
             #expect(try restored.soloPackageBalances()[fixture.clientID]?[fixture.package] == 0)
-            #expect(try !restored.reviewVisitPayment(for: loser).isEmpty)
+            let held = try #require(try restored.reviewVisitPayment(for: loser).first)
+            #expect(held.paymentOnHold && !held.canRecordPurchase && held.settlement == nil)
             #expect(try variants(of: choice, in: restored).isEmpty)
             try restored.db.read { db in
                 let payload = try #require(try String.fetchOne(db, sql: """
@@ -541,7 +542,7 @@ import Testing
     private func assertOrdinaryCorrectionIsHeld(visit: Appointment, receipt: PracticeSyncStoredOperation,
                                                 in store: PracticeStore) throws {
         let heads = Set([receipt.operation.id])
-        #expect(try store.attendanceCorrectionMenus(for: [visit.id])[visit.id, default: []].isEmpty)
+        #expect(try store.previewAttendanceCorrections(for: visit, replacements: [nil]).isEmpty)
         #expect(throws: AttendanceError.outcomeNeedsReview) {
             try store.previewAttendanceCorrection(appointmentID: visit.id, expectedHeads: heads, replacement: nil)
         }

@@ -456,6 +456,8 @@ struct DevelopmentGroupAttendanceMoveSyncTests {
                     (keepingAttendance ? 1 : 2))
         }
         if keepingAttendance && movedDuration != originalTime.duration {
+            let payment = try #require(try recovered.second.store.reviewVisitPayment(for: later).first(where: \.isHost))
+            #expect(payment.used == package)
             let preserved = try recovered.second.store.groupAttendanceSession(for: later)
             let correction = try recovered.second.store.previewGroupAttendance([fixture.clientID], guestCount: 1, in: preserved)
             #expect(correction.operation.scheduled == originalTime && correction.operation.bookingHeads == [booking.id])

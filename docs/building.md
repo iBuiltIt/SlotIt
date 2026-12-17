@@ -134,9 +134,12 @@ xcrun devicectl device process launch --device "$(cat private/iphone-test-device
   local data survived. Use the same arguments to reopen that local copy.
 - For delivery, create a fake visit on one device and change its note,
   time or outcome on the other. Check foreground and passive delivery
-  separately. Add `--simulate-development-sync-offline` to the iPhone
-  launch to hold SlotIt’s iCloud transport. Reopen the same copy, confirm
-  its pending edit, and relaunch without that argument to check delivery.
+  separately. Open online once, then add `--simulate-development-sync-offline`
+  to the signed test app launch to hold SlotIt’s iCloud transport. The
+  separate CloudKit identity lookup can still run. Reopen the same copy,
+  confirm its pending edit, and relaunch without that argument to check
+  delivery. With real network loss, restore connectivity while the app
+  stays active and check automatic retry and **Sync Now**.
   For a real radio-off or cellular check, coordinate the phone’s network
   settings with the owner.
 - For conflict checks, begin with both apps on the same saved revision.
@@ -148,8 +151,10 @@ xcrun devicectl device process launch --device "$(cat private/iphone-test-device
   backup. Make and sync a later change. Use **File > Restore Backup…** and
   **Restore on All Devices** in the disposable workspace. Reconnect the
   phone and check that both devices opened the backup. When testing
-  unsent work, also check the discard choice and **Review Sync Issues >
-  Preserved Work…** on iPhone. Use **Start Over…** only in the disposable
+  unsent work, open **Review Sync Issues > Preserved Work…** on each
+  device with earlier edits. Verify the exported text against the move,
+  attendance and draft. Save a new edit, discard the listed work, and
+  confirm the new edit survives. Use **Start Over…** only in the disposable
   workspace when checking erase and recovery.
 - To simulate a fresh Mac, use `./mac-test.sh --clean --test-workspace UUID`
   with the same UUID. After verifying the new build, this removes the

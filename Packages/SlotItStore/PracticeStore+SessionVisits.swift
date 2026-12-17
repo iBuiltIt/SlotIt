@@ -41,6 +41,11 @@ public struct SessionVisit: Identifiable, Equatable, Sendable {
     public let note: SessionNote?
     fileprivate let attention: [SessionAttention]
 
+    public var skippedMissingTime: Bool {
+        if case .booking(let booking) = source { return booking.skippedMissingTime }
+        return false
+    }
+
     public var wasRemoved: Bool {
         guard case .booking(let booking) = source else { return false }
         return booking.phase == .cancelled || outcome == .noShow || outcome?.isCancellation == true

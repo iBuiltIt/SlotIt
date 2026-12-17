@@ -666,8 +666,6 @@ private struct PhonePracticeTabs: View {
     let didRestore: () -> Void
     var cloudSetup: (() -> PhonePracticeSetupView)?
     @State private var navigation = PhoneWorkspaceNavigation()
-    @State private var recoveredDraft: LocalPracticeDraft?
-    @State private var checkedDraft = false
     @State private var dataRevision = 0
     @State private var scheduleHistory = PhoneScheduleHistory()
 
@@ -688,14 +686,12 @@ private struct PhonePracticeTabs: View {
                                       didChange: { dataRevision += 1 }, didRestore: didRestore, cloudSetup: cloudSetup)
             }
         }
-        .task {
-            guard !checkedDraft else { return }
-            checkedDraft = true
-            recoveredDraft = try? practice.store.localDraft()
-        }
-        .sheet(item: $recoveredDraft) { draft in
-            recoveredContent(draft)
-        }
+        .modifier(PhoneDraftRecovery(practice: practice, canEdit: true, noteAccess: nil,
+                                     savedNote: { dataRevision += 1 }) { receipt in
+            if let receipt { scheduleHistory.record(receipt) }
+            dataRevision += 1
+            navigation.open(.clients)
+        })
     }
 
     private var calendar: some View {
@@ -709,50 +705,74 @@ private struct PhonePracticeTabs: View {
                     })
         }
     }
-
-    @ViewBuilder
-    private func recoveredContent(_ record: LocalPracticeDraft) -> some View {
-        switch record.kind {
-        case .clientProfile:
-            PhoneRecoveredProfile(practice: practice, record: record) { receipt in
-                if let receipt { scheduleHistory.record(receipt) }
-                dataRevision += 1
-                navigation.open(.clients)
-            }
-        case .sessionNote:
-            if let recovery = try? JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: record.payload) {
-                PhoneRecoveredNote(practice: practice, record: record, recovery: recovery) { dataRevision += 1 }
-            } else {
-                PhoneUnavailableDraft(practice: practice, record: record, message: "This note draft couldn’t be opened.")
-            }
-        }
-    }
 }
 
-struct PhoneConnectedProfileDraftRecovery: ViewModifier {
+struct PhoneDraftRecovery: ViewModifier {
     let practice: PhonePractice
     let canEdit: Bool
-    let didSave: (PhoneProfileEditReceipt?) -> Void
-    @State private var record: LocalPracticeDraft?
+    let noteAccess: SessionNoteComparisonAccess?
+    let savedNote: () -> Void
+    let savedProfile: (PhoneProfileEditReceipt?) -> Void
+    private struct Presentation: Identifiable {
+        let draft: LocalPracticeDraft
+        let access: SessionNoteComparisonAccess?
+        var id: UUID { draft.id }
+    }
+
+    @State private var record: Presentation?
     @State private var checked = false
+    @State private var needsReview = false
 
     func body(content: Content) -> some View {
         content
-            .task(id: canEdit) {
+            .safeAreaInset(edge: .bottom) {
+                if needsReview && canEdit {
+                    Button("Review Draft", systemImage: "square.and.pencil") { checked = false }
+                        .buttonStyle(.bordered)
+                }
+            }
+            .task(id: canEdit && !checked) {
                 guard canEdit, !checked else { return }
                 do {
                     let draft = try await practice.reader.read { try $0.localDraft() }
                     try Task.checkCancellation()
+                    guard noteAccess?.isAvailable() != false else { return }
                     checked = true
-                    if draft?.kind == .clientProfile { record = draft }
+                    needsReview = false
+                    record = draft.map { Presentation(draft: $0, access: noteAccess) }
                 } catch {
-                    // A later verified read can still reopen the stored draft.
+                    if !Task.isCancelled {
+                        checked = true
+                        needsReview = true
+                    }
                 }
             }
-            .sheet(item: $record) { draft in
-                PhoneRecoveredProfile(practice: practice, record: draft, didSave: didSave)
+            .sheet(item: $record, onDismiss: {
+                // Closing an unavailable draft must leave a route back to its text.
+                guard canEdit else { needsReview = true; return }
+                do { needsReview = try practice.store.localDraft() != nil }
+                catch { needsReview = true }
+            }) { presentation in
+                recoveredContent(presentation.draft, access: presentation.access)
                     .disabled(!canEdit)
+                    .opacity(canEdit ? 1 : 0)
+                    .accessibilityHidden(!canEdit)
             }
+    }
+
+    @ViewBuilder
+    private func recoveredContent(_ record: LocalPracticeDraft, access: SessionNoteComparisonAccess?) -> some View {
+        switch record.kind {
+        case .clientProfile:
+            PhoneRecoveredProfile(practice: practice, record: record, didSave: savedProfile)
+        case .sessionNote:
+            if let recovery = try? JSONDecoder().decode(PhoneNoteDraftRecovery.self, from: record.payload) {
+                PhoneRecoveredNote(practice: practice, record: record, recovery: recovery,
+                                   access: access, didSave: savedNote)
+            } else {
+                PhoneUnavailableDraft(practice: practice, record: record, message: "This note draft couldn’t be opened.")
+            }
+        }
     }
 }
 
@@ -777,6 +797,7 @@ private struct PhoneRecoveredNote: View {
     let practice: PhonePractice
     let record: LocalPracticeDraft
     let recovery: PhoneNoteDraftRecovery
+    let access: SessionNoteComparisonAccess?
     let didSave: () -> Void
     @State private var request: PhoneSessionNoteRequest?
     @State private var finished = false
@@ -786,7 +807,8 @@ private struct PhoneRecoveredNote: View {
     var body: some View {
         Group {
             if let request {
-                PhoneSessionNoteEditor(practice: practice, request: request, recoveredText: recovery.text, didSave: didSave)
+                PhoneSessionNoteEditor(practice: practice, request: request, recoveredText: recovery.text,
+                                       developmentAccess: access, didSave: didSave)
             } else if loadFailed {
                 ContentUnavailableView {
                     Label("Couldn’t open the note draft", systemImage: "note.text")
@@ -795,7 +817,8 @@ private struct PhoneRecoveredNote: View {
                 }
             } else if finished {
                 PhoneUnavailableDraft(practice: practice, record: record,
-                                      message: "The visit changed. You can copy the draft text.", text: recovery.text)
+                                      message: "The visit or its note changed.",
+                                      text: recovery.text)
             } else {
                 ProgressView("Opening note draft…")
             }
@@ -803,7 +826,9 @@ private struct PhoneRecoveredNote: View {
         .task(id: attempt) {
             loadFailed = false
             do {
-                request = try await recovery.resolve(id: record.id, in: practice)
+                let resolved = try await recovery.resolve(id: record.id, in: practice)
+                try Task.checkCancellation()
+                request = resolved
                 finished = true
             } catch {
                 if !Task.isCancelled { loadFailed = true }
@@ -826,7 +851,12 @@ private struct PhoneUnavailableDraft: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(message)
-                    if let text { Text(text).textSelection(.enabled) }
+                    if let text, !text.isEmpty {
+                        Text(text).textSelection(.enabled)
+                        Button("Copy Draft", systemImage: "doc.on.doc") { UIPasteboard.general.string = text }
+                    }
+                    Text("To save another note or profile, discard this draft first.")
+                        .foregroundStyle(.secondary)
                     if discardFailed { Text("Couldn’t discard the draft. Try again.").foregroundStyle(.secondary) }
                     Button("Discard Draft", role: .destructive) { confirmingDiscard = true }
                 }

@@ -148,7 +148,6 @@ struct SessionsView: View {
     @State private var refresh = 0
     @State private var visits: [SessionVisit]?
     @State private var laterRepeats: [SessionVisit] = []
-    @State private var corrections: [UUID: [AttendanceCorrectionPreview]] = [:]
     @State private var daysAhead = PracticeStore.sessionProjectionDays
     @State private var loadFailed = false
     @State private var draft: BookingDraft?
@@ -158,6 +157,7 @@ struct SessionsView: View {
     @State private var attendeePlans: DayAttendeePlans?
     @State private var attendeePlansUnavailable = true
     @State private var soloAttendanceReviews: Set<UUID> = []
+    private var noteEditing = SessionNoteEditing()
     @State private var noteRequest: SessionNoteRequest?
     @State private var chargeDetails: HistoryChargeDetails?
     @State private var payment: Appointment?
@@ -165,7 +165,6 @@ struct SessionsView: View {
     @State private var seriesEnd: StandingDeletionPreview?
     @State private var sleepRequest: SleepRequest?
     @State private var blackoutCancellation: BlackoutCancellation?
-    @State private var soloAttendance: SoloAttendanceChoice?
     @State private var error: String?
 
     private struct SleepRequest: Identifiable {
@@ -314,12 +313,6 @@ struct SessionsView: View {
                 recordAttendance(kind, for: session.appointment)
             }
         }
-        .sheet(item: $soloAttendance, onDismiss: reload) { choice in
-            SoloAttendanceSheet(choice: choice) { preview in
-                soloAttendance = nil
-                perform { try practice.correctAttendance(preview, id: UUID()) }
-            }
-        }
         .sheet(item: $conflictReview, onDismiss: reload) { $0.content(practice: practice) }
         .sheet(item: $payment, onDismiss: reload) { appointment in
             VisitPaymentReview(practice: practice, appointment: appointment)
@@ -330,7 +323,7 @@ struct SessionsView: View {
             StandingSeriesEndReview(preview: preview) { try practice.deleteStandingSchedule(preview, id: UUID()) }
         }
         .sheet(item: $sleepRequest, onDismiss: reload) { request in
-            SessionSleepSheet(issue: attentionLabel(request.issue.kind), calendar: calendar) { date in
+            SessionSleepSheet(issue: request.issue.kind.historyTitle, calendar: calendar) { date in
                 try practice.setSessionAttention(request.issue, for: clientID, on: request.row, sleepUntil: date)
             }
         }
@@ -482,7 +475,7 @@ struct SessionsView: View {
                     chargeButton(details, visitID: row.id)
                 }
                 if let text = row.note?.text {
-                    SessionNoteButton(text: text) { noteRequest = sessionNoteRequest(for: row) }
+                    SessionNoteButton(text: text, edit: sessionNoteRequest(for: row)?.action { noteRequest = $0 })
                 }
             }
         }
@@ -500,7 +493,7 @@ struct SessionsView: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .help("Visit actions")
-            .accessibilityLabel("Actions for \(row.time.start.formatted(format.month().day().year().hour().minute()))")
+            .accessibilityLabel("Actions for \(row.time.start.formatted(row.skippedMissingTime ? format.month().day().year() : format.month().day().year().hour().minute()))")
         }
         .width(width)
     }
@@ -508,7 +501,7 @@ struct SessionsView: View {
     private func cellText(_ column: TextColumn, for row: SessionVisit, asOf now: Date) -> String {
         switch column {
         case .date: row.time.start.formatted(format.month(.abbreviated).day().year())
-        case .start: row.time.start.formatted(format.hour().minute())
+        case .start: row.skippedMissingTime ? "—" : row.time.start.formatted(format.hour().minute())
         case .duration: "\(row.time.duration) min"
         case .group: row.groupName ?? ""
         case .status: status(for: row, asOf: now, compact: true, includesIndicators: false)
@@ -631,7 +624,7 @@ struct SessionsView: View {
             start.formatted(format.weekday(.abbreviated).month(.abbreviated).day().year()),
             start.formatted(format.month(.defaultDigits).day().year()),
             start.formatted(format.month(.defaultDigits).day().year(.twoDigits)),
-            start.formatted(format.hour().minute()),
+            row.skippedMissingTime ? "" : start.formatted(format.hour().minute()),
             relativeDay
         ]
         let categoriesText = categories.map(\.rawValue)
@@ -646,7 +639,7 @@ struct SessionsView: View {
         let attention = row.attentionIssues(at: now)
         var labels = attention.filter {
             !$0.isSleeping(at: now) && (includesIndicators || $0.kind != .needsPayment)
-        }.map { attentionLabel($0.kind) }
+        }.map { $0.kind.historyTitle }
         if !row.blackouts.isEmpty { labels.append("Paused by blackout") }
         if filter == .all {
             for issue in attention where issue.isSleeping(at: now) {
@@ -654,7 +647,7 @@ struct SessionsView: View {
                     let monthAndDay = format.month(.abbreviated).day()
                     let includeYear = !compact || !calendar.isDate(date, equalTo: now, toGranularity: .year)
                     let wakeDay = date.formatted(includeYear ? monthAndDay.year() : monthAndDay)
-                    labels.append(compact ? "Asleep until \(wakeDay)" : "\(attentionLabel(issue.kind)) sleeps until \(wakeDay)")
+                    labels.append(compact ? "Asleep until \(wakeDay)" : "\(issue.kind.historyTitle) sleeps until \(wakeDay)")
                 }
             }
         }
@@ -668,18 +661,6 @@ struct SessionsView: View {
             labels.append(VisitLockIndicator.label)
         }
         return labels.joined(separator: " · ")
-    }
-
-    private func attentionLabel(_ kind: SessionAttention.Kind) -> String {
-        switch kind {
-        case .bookingConflict: "Booking conflict"
-        case .needsNewTime: "Needs a new time"
-        case .blackout: "Paused by blackout"
-        case .attendanceReview: "Attendance needs review"
-        case .needsPayment: "Needs Payment"
-        case .overage: "Overage"
-        case .needsAttendance: "Needs Attendance"
-        }
     }
 
     private func civilDay(_ date: String) -> Date? {
@@ -704,7 +685,7 @@ struct SessionsView: View {
             bookingActions(booking, row: row, asOf: now)
         }
         if let request = sessionNoteRequest(for: row) {
-            Button(request.title) { noteRequest = request }
+            Button(request.title, action: request.action { noteRequest = $0 })
         }
         if filter == .attention || filter == .all {
             attentionActions(for: row, asOf: now)
@@ -825,11 +806,14 @@ struct SessionsView: View {
         switch row.source {
         case .booking(let booking):
             guard booking.time != nil || row.note?.text != nil else { return nil }
+            if noteEditing.requiresVerification {
+                guard booking.canEdit, booking.overlappingBookingIDs.isEmpty else { return nil }
+            }
             let name = row.groupName ?? practice.clients.first { $0.id == booking.clientID }?.name ?? "Visit"
-            return SessionNoteRequest(target: .booking(row.id), name: name, time: row.time, note: row.note)
+            return noteEditing.request(target: .booking(row.id), name: name, time: row.time, note: row.note)
         case .proposal(let visit):
             guard row.blackouts.isEmpty, !row.issues.contains(.needsNewTime) else { return nil }
-            return SessionNoteRequest(target: .proposal(visit), name: visit.slot.displayName, time: row.time, note: row.note)
+            return noteEditing.request(target: .proposal(visit), name: visit.slot.displayName, time: row.time, note: row.note)
         }
     }
 
@@ -843,7 +827,7 @@ struct SessionsView: View {
         } else if !awake.isEmpty {
             Menu("Sleep Until…") {
                 ForEach(awake, id: \.kind) { issue in
-                    Button(attentionLabel(issue.kind)) { sleepRequest = SleepRequest(row: row, issue: issue) }
+                    Button(issue.kind.historyTitle) { sleepRequest = SleepRequest(row: row, issue: issue) }
                 }
             }
         }
@@ -852,7 +836,7 @@ struct SessionsView: View {
         } else if !asleep.isEmpty {
             Menu("Wake Now") {
                 ForEach(asleep, id: \.kind) { issue in
-                    Button(attentionLabel(issue.kind)) { wake(issue, on: row) }
+                    Button(issue.kind.historyTitle) { wake(issue, on: row) }
                 }
             }
         }
@@ -985,11 +969,10 @@ struct SessionsView: View {
             #if DEBUG || SLOTIT_CUSTOMER_SYNC
             let prepaidAccess = query.canReviewPrepaid ? prepaidReviewAccess : nil
             #endif
-            let (rows, laterRows, menus, plans, conflicts, prepaidReviews, hasBillingHistory) = try await practice.reader.read { store in
+            let (rows, laterRows, plans, conflicts, prepaidReviews, hasBillingHistory) = try await practice.reader.read { store in
                 let list = try store.sessionVisitList(for: query.clientID, daysAhead: query.daysAhead,
                     searchDay: query.searchDay, includingBilling: query.showsBilling, asOf: .now)
                 let visits = list.visits
-                let recorded = Set(visits.filter { $0.outcome != nil }.map(\.id))
                 let soloConflicts = Set(visits.compactMap { row -> UUID? in
                     guard row.issues.contains(.attendanceReview), case .booking(let booking) = row.source,
                           booking.group == nil, let review = try? store.attendanceReview(appointmentID: booking.id),
@@ -1004,14 +987,13 @@ struct SessionsView: View {
                     }
                 }
                 #endif
-                return (visits, list.laterRepeats, try store.attendanceCorrectionMenus(for: recorded), try? store.dayAttendeePlans(),
+                return (visits, list.laterRepeats, try? store.dayAttendeePlans(),
                         soloConflicts, prepaidReviews, try store.hasBillingHistory(for: query.clientID))
             }
             guard !Task.isCancelled, query == request else { return }
             visits = rows
             laterRepeats = laterRows
             self.hasBillingHistory = hasBillingHistory
-            corrections = menus
             if let plans { attendeePlans = plans }
             attendeePlansUnavailable = plans == nil
             soloAttendanceReviews = conflicts
@@ -1129,36 +1111,6 @@ private struct SessionColumnFitting: NSViewRepresentable {
         private static func firstTable(in view: NSView) -> NSTableView? {
             (view as? NSTableView) ?? view.subviews.lazy.compactMap { firstTable(in: $0) }.first
         }
-    }
-}
-
-private struct SoloAttendanceChoice: Identifiable {
-    let appointment: Appointment
-    let corrections: [AttendanceCorrectionPreview]
-    var id: UUID { appointment.id }
-}
-
-private struct SoloAttendanceSheet: View {
-    let choice: SoloAttendanceChoice
-    let correct: (AttendanceCorrectionPreview) -> Void
-
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Attendance").font(.headline).accessibilityAddTraits(.isHeader)
-            Text(choice.appointment.displayName).foregroundStyle(.secondary)
-            ForEach(Array(choice.corrections.enumerated()), id: \.offset) { _, preview in
-                Button(attendanceCorrectionLabel(preview)) { correct(preview) }
-            }
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(22)
-        .frame(width: 360)
     }
 }
 

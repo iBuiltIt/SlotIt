@@ -172,7 +172,18 @@ enum PracticeSoloPrepaidAttendanceSyncInbox {
 
     /// Clear and correction successors of typed paid history have no closed receiver.
     static func holdsOrdinaryCorrection(for visit: UUID, heads: Set<UUID>, in db: Database) throws -> Bool {
-        guard !heads.isEmpty, let binding = try acceptedBinding(in: db) else { return false }
+        guard !heads.isEmpty else { return false }
+        guard let binding = try acceptedBinding(in: db) else {
+            // A restored typed choice still requires its exact four ledger entries for export.
+            for id in heads {
+                guard let entry = try PracticeLedgerSyncWire.stored(id, in: db),
+                      case .outcome(let outcome) = entry.entry.fact, outcome.appointmentID == visit,
+                      outcome.directPrepaidSettlementID != nil, outcome.ordinaryDirectPrepaidRelease != true
+                else { continue }
+                return true
+            }
+            return false
+        }
         let current = try records(for: binding, in: db).filter { $0.visit == visit && $0.installed }
         if !current.isEmpty {
             let paid = Set(current.map(\.id))

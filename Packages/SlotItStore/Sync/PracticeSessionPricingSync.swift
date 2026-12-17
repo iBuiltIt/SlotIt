@@ -24,43 +24,6 @@ extension PracticeStore {
             return try PracticeSessionPricingSync.applyReady(for: binding, in: self, db: db)
         }
     }
-
-    /// Returns the exact local bytes for review before enrolling a previously saved price.
-    public func previewPendingSessionPricingRevision(_ revisionID: UUID,
-                                                     for binding: PracticeSyncBinding) throws -> PracticeSyncOperation {
-        try db.read { db in
-            try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            return try PracticeSessionPricingSync.pendingLocalRevision(revisionID, for: binding, in: db).operation
-        }
-    }
-
-    /// The caller explicitly reviewed this existing pending revision. A fresh
-    /// authenticated download proves the ID is still unused in this generation.
-    @discardableResult
-    public func adoptPendingSessionPricingRevision(_ reviewed: PracticeSyncOperation,
-                                                   from download: PracticeSyncDownload) throws -> PracticeSyncStoredOperation {
-        let binding = download.binding
-        guard let active = download.activeHead, active.head.practiceID == binding.practiceID,
-              active.head.phase == .active(binding.generation),
-              download.baseline.digest == binding.generation.baselineDigest,
-              download.baseline.operations.count == binding.generation.baselineCount
-        else { throw PracticeSyncError.invalidBaseline }
-        try active.verify(for: binding.account)
-        guard !download.baseline.operations.contains(where: { $0.id == reviewed.id }),
-              !download.laterOperations.contains(where: { $0.operation.id == reviewed.id })
-        else { throw PracticeSyncError.operationIdentityCollision }
-
-        return try db.write { db in
-            try PracticeBookingSync.requireActiveBinding(binding, in: db)
-            guard try PracticeBookingSyncEngineState.replayBlockReason(for: binding, in: db) == nil,
-                  try ledgerSnapshot(db).billingHeads(for: .sessionPricing).map(\.id) == [reviewed.id]
-            else { throw PracticeSyncError.sourceChanged }
-            let local = try PracticeSessionPricingSync.pendingLocalRevision(reviewed.id, for: binding, in: db)
-            guard local.operation == reviewed else { throw PracticeSyncError.sourceChanged }
-            try PracticeSessionPricingSync.enroll(local, for: binding, in: db)
-            return local
-        }
-    }
 }
 
 enum PracticeSessionPricingSync {
@@ -163,23 +126,12 @@ enum PracticeSessionPricingSync {
     /// Capture the exact envelope as part of the same transaction as the ledger revision.
     static func enrollNewRevision(_ id: UUID, for binding: PracticeSyncBinding, in db: Database) throws {
         try PracticeBookingSync.requireActiveBinding(binding, in: db)
-        let entry = try pendingLocalRevision(id, for: binding, in: db)
-        try enroll(entry, for: binding, in: db)
-    }
-
-    fileprivate static func pendingLocalRevision(_ id: UUID, for binding: PracticeSyncBinding,
-                                                 in db: Database) throws -> PracticeSyncStoredOperation {
         guard id != binding.practiceID, try isPending(id, in: db),
               var ledger = try PracticeLedgerSyncWire.stored(id, in: db),
               revision(ledger) != nil
         else { throw PracticeSyncError.sourceChanged }
         ledger.recordType = recordType
-        return PracticeLedgerSyncWire.envelope(ledger, for: binding)
-    }
-
-    fileprivate static func enroll(_ entry: PracticeSyncStoredOperation, for binding: PracticeSyncBinding,
-                                   in db: Database) throws {
-        let id = entry.operation.id
+        let entry = PracticeLedgerSyncWire.envelope(ledger, for: binding)
         let variants = try PracticeBookingSync.variants(for: id, in: db)
         guard try !PracticeBookingSync.isQuarantined(id, in: db),
               variants.isEmpty || variants == [entry] else { throw PracticeSyncError.operationIdentityCollision }

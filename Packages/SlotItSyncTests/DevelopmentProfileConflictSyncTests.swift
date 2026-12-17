@@ -990,6 +990,25 @@ import Testing
         #expect(try local.clientFileLocator(clientID: added.client.id, referenceID: file.id) == location)
         #expect(try recipient.store.clientFileLocator(clientID: added.client.id, referenceID: file.id) == nil)
         #expect(try recipient.store.clientProfile(id: added.client.id) == added)
+
+        let otherLocation = ClientFileLocation(url: URL(fileURLWithPath: "/Other/PrivateCopy.txt"), bookmark: Data([4, 5]))
+        let linked = try recipient.store.editClientProfile(clientID: added.client.id,
+            expectedRevisionID: added.revisionID, name: added.client.name, details: details,
+            fileLocations: [file.id: otherLocation])
+        #expect(linked.after.profile == added)
+        #expect(try await fixture.upload(recipient).isEmpty)
+        var renamed = details
+        renamed.references[0] = ClientReference(id: file.id, label: "Updated checklist", target: .desktopFile)
+        let edit = try recipient.store.editClientProfile(clientID: added.client.id,
+            expectedRevisionID: added.revisionID, name: added.client.name, details: renamed, fileLocations: [:])
+        let changes = try await fixture.upload(recipient)
+        #expect(changes.map(\.operation.id) == [edit.after.profile.revisionID])
+        #expect(!changes.contains { $0.operation.payloadJSON.contains("PrivateCopy.txt") })
+        try await fixture.fetch([edit.after.profile.revisionID], on: author)
+        #expect(try local.clientProfile(id: added.client.id).details == renamed)
+        #expect(try local.clientFileLocator(clientID: added.client.id, referenceID: file.id) == location)
+        #expect(try recipient.store.clientFileLocator(clientID: added.client.id, referenceID: file.id) == otherLocation)
+
         let recovered = try await fixture.restore(from: unsent)
         details.notes = "Added after restore"
         let followUp = try recovered.second.store.editClientProfile(clientID: added.client.id,

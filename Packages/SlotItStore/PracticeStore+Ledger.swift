@@ -84,17 +84,22 @@ extension PracticeStore {
     public func matchingDaySoloCredit(clientID: UUID, time: AppointmentTime, visitID: UUID) throws -> DayAttendanceCredit? {
         try db.read { db in
             let snapshot = try ledgerSnapshot(db)
-            let outcome = snapshot.outcomes[visitID]
-            let decision = outcome?.decision
-            let noCharge = decision?.noCharge ?? snapshot.noChargeClientIDs.contains(clientID)
-            guard snapshot.tracksPayments, !noCharge, !snapshot.conflictedProfileIDs.contains(clientID) else { return nil }
-            let guest = try snapshot.visitGuest(visitID)
-            let people = outcome.flatMap { snapshot.requiredSoloPeople(for: $0) } ?? (guest.attending ? 2 : 1)
-            let packaged = snapshot.matchingPersonalSessions(for: clientID, duration: time.duration,
-                                                              headcount: people, excluding: visitID)
-            let legacy = snapshot.balance(for: clientID).remainingQuarterUnits + (decision?.legacyQuarterUnits ?? 0)
-            return DayAttendanceCredit(quarterUnits: 4 * packaged + max(0, legacy), headcount: people)
+            return try matchingDaySoloCredit(clientID: clientID, time: time, visitID: visitID, snapshot: snapshot)
         }
+    }
+
+    func matchingDaySoloCredit(clientID: UUID, time: AppointmentTime, visitID: UUID,
+                               snapshot: LedgerSnapshot) throws -> DayAttendanceCredit? {
+        let outcome = snapshot.outcomes[visitID]
+        let decision = outcome?.decision
+        let noCharge = decision?.noCharge ?? snapshot.noChargeClientIDs.contains(clientID)
+        guard snapshot.tracksPayments, !noCharge, !snapshot.conflictedProfileIDs.contains(clientID) else { return nil }
+        let guest = try snapshot.visitGuest(visitID)
+        let people = outcome.flatMap { snapshot.requiredSoloPeople(for: $0) } ?? (guest.attending ? 2 : 1)
+        let packaged = snapshot.matchingPersonalSessions(for: clientID, duration: time.duration,
+                                                          headcount: people, excluding: visitID)
+        let legacy = snapshot.balance(for: clientID).remainingQuarterUnits + (decision?.legacyQuarterUnits ?? 0)
+        return DayAttendanceCredit(quarterUnits: 4 * packaged + max(0, legacy), headcount: people)
     }
 
     public func hasBillingHistory(for clientID: UUID) throws -> Bool {
@@ -369,6 +374,9 @@ extension PracticeStore {
             let before = SessionPricingSnapshot(settings: current.settings, revisionID: current.revisionID)
             if before.revisionID != nil, before.settings == pricing { return (before, before) }
             guard before.revisionID == expectedRevisionID else { throw SessionPricingError.settingsChanged }
+            guard SessionPricing.editableCapacity.contains(pricing.maximumPeople) else {
+                throw SessionPricingError.invalidCapacity
+            }
             return (before, try appendSessionPricing(pricing, replacing: before.settings, using: snapshot,
                                                      syncBinding: binding, in: db))
         }
@@ -672,27 +680,6 @@ extension PracticeStore {
             else { throw BookingError.appointmentChanged }
             let snapshot = try ledgerSnapshot(db)
             return try correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot, in: db)
-        }
-    }
-
-    /// Available menu actions for the visible bookings, using one booking and ledger snapshot.
-    public func attendanceCorrectionMenus(for ids: Set<UUID>) throws -> [UUID: [AttendanceCorrectionPreview]] {
-        guard !ids.isEmpty else { return [:] }
-        return try db.read { db in
-            let snapshot = try ledgerSnapshot(db)
-            var result: [UUID: [AttendanceCorrectionPreview]] = [:]
-            for booking in try bookingStates(in: db) where ids.contains(booking.id) && booking.group == nil && booking.canEdit {
-                let outcome = snapshot.outcomes[booking.id]
-                let replacements: [AttendanceInput?]
-                switch outcome?.decision?.kind {
-                case .attended: replacements = [nil]
-                case .noShow: replacements = [AttendanceInput(.attended), nil]
-                case .some(let kind) where kind.isCancellation && activeCancellation(booking, outcome: outcome): replacements = [nil]
-                default: continue
-                }
-                result[booking.id] = try? correctionPreviews(for: booking, replacements: replacements, snapshot: snapshot, in: db)
-            }
-            return result
         }
     }
 
@@ -1037,10 +1024,10 @@ extension PracticeStore {
     }
 
     @discardableResult
-    private func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
-                        expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot,
-                        standaloneFirstAttendance: Bool = false, pendingUpload: Bool = true,
-                        in db: Database) throws -> AttendanceDecision {
+    func record(_ input: AttendanceInput, booking: BookingState, id: UUID,
+                expectedDecision: AttendanceDecision? = nil, snapshot: LedgerSnapshot,
+                standaloneFirstAttendance: Bool = false, pendingUpload: Bool = true,
+                in db: Database) throws -> AttendanceDecision {
         if !input.kind.isCancellation { try requireReviewedAttendanceMove(for: booking, snapshot: snapshot, in: db) }
         let current = snapshot.outcomes[booking.id]
         guard try !PracticeSoloAttendanceClearDelivery.blocksUnsupportedSuccessor(current?.headIDs ?? [], in: db)
@@ -1068,8 +1055,8 @@ extension PracticeStore {
         return decision
     }
 
-    private func newDecision(_ input: AttendanceInput, booking: BookingState, cancellingBooking: Bool = false,
-                             snapshot: LedgerSnapshot) throws -> AttendanceDecision {
+    func newDecision(_ input: AttendanceInput, booking: BookingState, cancellingBooking: Bool = false,
+                     snapshot: LedgerSnapshot) throws -> AttendanceDecision {
         let current = snapshot.outcomes[booking.id]
         guard snapshot.groupAttendance.reviews[booking.id]?.blocksBookingEdit != true,
               current?.needsResolution != true, !snapshot.hasPendingOutcome(booking.id),

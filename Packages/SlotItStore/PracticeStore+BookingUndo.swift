@@ -121,7 +121,8 @@ extension PracticeStore {
         if target.phase == .cancelled {
             let parent = current?.heads.first ?? targetHead
             let cancelledVisit = try historicalAppointment(target, at: parent.time, in: db)
-            try appendBooking(cancelledVisit, kind: .cancel, after: current?.headIDs ?? [], inheriting: parent,
+            let kind: BookingOperation.Kind = target.skippedMissingTime ? .skipMissingTime : .cancel
+            try appendBooking(cancelledVisit, kind: kind, after: current?.headIDs ?? [], inheriting: parent,
                               reason: targetHead.reason, in: db)
             return
         }

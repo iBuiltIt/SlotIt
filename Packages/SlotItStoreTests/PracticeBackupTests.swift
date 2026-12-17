@@ -130,14 +130,64 @@ import Testing
     #expect(try store.lastVerifiedBackup() == draft.summary.date)
 }
 
-@Test func practiceBackupChecksForConcurrentWorkAndAcceptsAnExplicitEmptySnapshot() throws {
+@Test func backupReaderChecksTheSavedSnapshotBeforeAcknowledgingTheOriginalPractice() async throws {
+    let source = VacancyPractice()
+    let target = VacancyPractice()
+    let store = try source.open()
+    let fresh = try target.open()
+    let reader = try PracticeReader(url: source.database)
+    let destination = try PracticeReader(url: target.database)
+    let file = source.directory.appending(path: "Saved.json")
+    let client = try store.addClient(name: "Robin Example")
+    let draft = try await reader.read { try $0.prepareBackupExport() }
+    _ = try store.addClient(name: "Later Example")
+    try Data("incomplete".utf8).write(to: file)
+    await #expect(throws: PracticeBackupError.damaged) {
+        try await reader.read { _ in try draft.verifySavedCopy(at: file) }
+    }
+    try draft.data.write(to: file, options: .atomic)
+    let verified = try await reader.read { _ in try draft.verifySavedCopy(at: file) }
+    #expect(try store.lastVerifiedBackup() == nil)
+    #expect(throws: PracticeSyncError.headChanged) { try fresh.acknowledgeBackupExport(verified) }
+    #expect(try fresh.lastVerifiedBackup() == nil)
+    try store.acknowledgeBackupExport(verified)
+    #expect(try store.lastVerifiedBackup() == draft.summary.date)
+
+    let preview = try await destination.read { try $0.previewRestore(from: file) }
+    #expect(try fresh.clients().isEmpty)
+    try fresh.restoreBackup(preview)
+    #expect(try fresh.clients() == [client])
+    #expect(try store.clients().count == 2)
+}
+
+@Test func backupCancellationAfterReadBackLeavesVerificationPending() async throws {
+    let source = VacancyPractice()
+    let store = try source.open()
+    let file = source.directory.appending(path: "Saved.json")
+    let draft = try store.prepareBackupExport()
+    try draft.data.write(to: file)
+    let verified = try draft.verifySavedCopy(at: file)
+    let url = source.database
+    let cancelled = Task {
+        let writer = try PracticeStore(url: url)
+        withUnsafeCurrentTask { $0?.cancel() }
+        try writer.acknowledgeBackupExport(verified)
+    }
+    await #expect(throws: CancellationError.self) { try await cancelled.value }
+    #expect(try store.lastVerifiedBackup() == nil)
+    try store.acknowledgeBackupExport(verified)
+    #expect(try store.lastVerifiedBackup() == draft.summary.date)
+}
+
+@Test func practiceBackupChecksForConcurrentWorkAndAcceptsAnExplicitEmptySnapshot() async throws {
     let source = VacancyPractice()
     let store = try source.open()
     let file = source.directory.appending(path: "Empty.json")
     _ = try store.exportBackup(to: file)
     let target = VacancyPractice()
     let fresh = try target.open()
-    let preview = try fresh.previewRestore(from: file)
+    let reader = try PracticeReader(url: target.database)
+    let preview = try await reader.read { try $0.previewRestore(from: file) }
     #expect(preview.summary.clients == 0 && preview.summary.pending == 0)
     try fresh.restoreBackup(preview)
     let peer = try target.open()

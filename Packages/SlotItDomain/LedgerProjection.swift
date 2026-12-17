@@ -604,12 +604,6 @@ struct LedgerAncestry {
         return LedgerAncestry(parents)
     }
 
-    func settledAttendance(in ids: Set<UUID>, orderedBy: (UUID, UUID) -> Bool,
-                           equivalent: (UUID, UUID) -> Bool) -> (id: UUID?, conflict: Bool) {
-        let effect = settledAttendanceHeads(heads(in: ids), equivalent: equivalent)
-        return (effect.ids.min(by: orderedBy), effect.conflict)
-    }
-
     func settledAttendanceHeads(_ heads: Set<UUID>, equivalent: (UUID, UUID) -> Bool) -> (ids: Set<UUID>, conflict: Bool) {
         guard let first = heads.first else { return ([], false) }
         if heads.allSatisfy({ equivalent(first, $0) }) { return (heads, false) }

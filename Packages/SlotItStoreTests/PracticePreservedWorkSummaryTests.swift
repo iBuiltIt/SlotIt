@@ -5,6 +5,126 @@ import SlotItDomain
 import Testing
 
 @Suite struct PracticePreservedWorkSummaryTests {
+    @Test func reviewAndExportIdentifyEarlierEditsAndDiscardLeavesLaterWorkAlone() throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let visits = fixture.visits
+        _ = try store.move(appointmentID: visits[0].id, to: Fixture.time(780))
+        try store.recordAttendance(.init(.attended), appointmentID: visits[1].id)
+        let text = "First line\nSecond line • 你好"
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "visitID": visits[2].id.uuidString, "start": visits[2].time.start.timeIntervalSinceReferenceDate,
+            "duration": 60, "text": text, "originalText": "Private baseline"
+        ])
+        try store.saveLocalDraft(.init(id: UUID(), kind: .sessionNote, payload: payload))
+        let binding = try fixture.adopt(after: fixture.source)
+        let current = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        let review = try current.preservedWork(for: binding)
+        #expect(review.entries.count == 3)
+        #expect(review.summary == .init(moves: 1, attendanceChanges: 1, drafts: 1, otherChanges: 0))
+        let move = try #require(review.entries.first { $0.title == "Visit move" })
+        #expect(move.details.contains("From 2026-12-03 09:00"))
+        #expect(move.details.contains("To 2026-12-03 13:00"))
+        #expect(review.entries.allSatisfy { $0.details.contains("Avery Example") })
+        #expect(review.entries.contains { $0.title == "Attended" && $0.details.contains("10:00") })
+        #expect(review.entries.contains { $0.title == "Unfinished visit note" && $0.details.contains("11:00") && $0.text == text })
+        let exported = String(decoding: try current.exportPreservedWork(review), as: UTF8.self)
+        #expect(exported.contains(text) && exported.contains(move.details))
+        #expect(!exported.contains("Private baseline") && !exported.contains(binding.account.userRecordName))
+        #expect(try current.preservedWork(for: binding) == review)
+        #expect(try current.pendingPracticeSyncOperations(for: binding, includesClientProfiles: true).isEmpty)
+        #expect(try current.attendanceReview(appointmentID: visits[1].id).decision == nil)
+        #expect(try current.localDraft() == nil)
+
+        _ = try current.move(appointmentID: visits[0].id, to: Fixture.time(900))
+        let draft = LocalPracticeDraft(id: UUID(), kind: .sessionNote, payload: Data("Later draft".utf8))
+        try current.saveLocalDraft(draft)
+        let pending = try current.pendingBookingSyncOperations(for: binding)
+        #expect(pending.count == 1)
+        try current.discardPreservedWork(review)
+        #expect(try current.preservedWork(for: binding).entries.isEmpty)
+        #expect(try current.localDraft() == draft)
+        #expect(try current.pendingBookingSyncOperations(for: binding) == pending)
+        #expect(try current.appointments().contains { $0.id == visits[0].id && $0.time.minuteOfDay == 900 })
+        #expect(throws: PracticeSyncError.headChanged) { try current.exportPreservedWork(review) }
+        #expect(throws: PracticeSyncError.headChanged) { try current.discardPreservedWork(review) }
+        let remaining = try current.db.read {
+            try PracticeObsoletePendingInventory.items(from: fixture.source, accessedFrom: binding, in: $0)
+        }
+        #expect(remaining.contains { if case .priorHistory = $0.record { true } else { false } })
+    }
+
+    @Test func preservedNoteFollowsTheLastOfSeveralUnsentMoves() throws {
+        let fixture = try Fixture()
+        let visit = fixture.visits[0]
+        for minute in [780, 900, 1020] {
+            _ = try fixture.store.move(appointmentID: visit.id, to: Fixture.time(minute))
+        }
+        try fixture.store.saveSessionNote("Latest time", for: visit.id, expectedRevisionID: nil)
+        let binding = try fixture.adopt(after: fixture.source)
+        let review = try fixture.store.preservedWork(for: binding)
+        let note = try #require(review.entries.first { $0.text == "Latest time" })
+        #expect(note.details.contains("17:00"))
+        #expect(review.summary.moves == 3)
+    }
+
+    @Test func earlierClientMissingFromReplacementAndFailedDiscard() throws {
+        let fixture = try Fixture()
+        let store = fixture.store
+        let client = try store.addClient(name: "Morgan Example")
+        let visit = try store.book(clientID: client.id, at: Fixture.time(780))
+        _ = try store.move(appointmentID: visit.id, to: Fixture.time(900))
+        let binding = try fixture.adopt(after: fixture.source)
+        let current = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        let review = try current.preservedWork(for: binding)
+        let move = try #require(review.entries.first { $0.title == "Visit move" })
+        #expect(move.details.contains("Morgan Example") && move.details.contains("13:00") && move.details.contains("15:00"))
+        #expect(try !current.clients().contains { $0.id == client.id })
+        try current.db.write { db in
+            let count = try #require(try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM practice_obsolete_pending"))
+            try db.execute(sql: """
+                CREATE TRIGGER interrupt_discard BEFORE DELETE ON practice_obsolete_pending
+                WHEN (SELECT COUNT(*) FROM practice_obsolete_pending) < \(count)
+                BEGIN SELECT RAISE(ABORT, 'interrupted'); END;
+                """)
+        }
+        #expect(throws: DatabaseError.self) { try current.discardPreservedWork(review) }
+        #expect(try current.preservedWork(for: binding) == review)
+    }
+
+    @Test func equalCountsCannotAuthorizeDiscardOfChangedArchiveBytes() throws {
+        let fixture = try Fixture()
+        let id = UUID()
+        try fixture.store.saveLocalDraft(.init(id: id, kind: .sessionNote, payload: Data("Original".utf8)))
+        let binding = try fixture.adopt(after: fixture.source)
+        let current = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        let review = try current.preservedWork(for: binding)
+        let changed = PracticeObsoletePendingInventory.Record.localDraft(kind: "sessionNote", payload: Data("Updated".utf8))
+        try current.db.write { db in
+            try db.execute(sql: "UPDATE practice_obsolete_pending SET record = ? WHERE op_id = ?",
+                           arguments: [try JSONEncoder().encode(changed), id])
+        }
+        #expect(try current.preservedWorkSummary(for: binding) == review.summary)
+        #expect(throws: PracticeSyncError.headChanged) { try current.exportPreservedWork(review) }
+        #expect(throws: PracticeSyncError.headChanged) { try current.discardPreservedWork(review) }
+        #expect(try current.preservedWork(for: binding).entries.first?.text == "Updated")
+    }
+
+    @Test func reviewCannotFollowAnAccountOrGenerationChange() throws {
+        let fixture = try Fixture()
+        _ = try fixture.store.move(appointmentID: fixture.visits[0].id, to: Fixture.time(780))
+        let second = try fixture.adopt(after: fixture.source)
+        let current = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        let review = try current.preservedWork(for: second)
+        let other = PracticeSyncBinding(account: Fixture.otherAccount, practiceID: second.practiceID, generation: second.generation)
+        #expect(throws: PracticeSyncError.wrongAccount) { try current.preservedWork(for: other) }
+        let third = try fixture.adopt(after: second, in: current)
+        let reopened = try PracticeStore(url: fixture.database, initialTimeZone: .gmt, now: Fixture.now)
+        #expect(throws: PracticeSyncError.headChanged) { try reopened.exportPreservedWork(review) }
+        #expect(throws: PracticeSyncError.headChanged) { try reopened.discardPreservedWork(review) }
+        #expect(try reopened.preservedWork(for: third).summary.moves == 1)
+    }
+
     @Test func discardClearsOlderArchivesAndCurrentUnsentWorkButKeepsNewEdits() throws {
         let fixture = try Fixture()
         let store = fixture.store
@@ -70,6 +190,12 @@ import Testing
         #expect(summary == PracticePreservedWorkSummary(moves: 2, attendanceChanges: 1, drafts: 1, otherChanges: 3))
         #expect(summary.total == 7)
         #expect(try store.preservedWorkSummary(for: replacement) == summary)
+        let review = try store.preservedWork(for: replacement)
+        #expect(review.entries.count == 7)
+        #expect(review.entries.contains { $0.title == "Visit move" && $0.details.contains("From 2026-12-03 10:00")
+            && $0.details.contains("To 2026-12-03 15:00") })
+        #expect(review.entries.filter { $0.text == "Example note" }.count == 1)
+        #expect(review.entries.contains { $0.text == "Example draft" })
         #expect(try store.pendingPracticeSyncOperations(for: replacement, includesClientProfiles: true).isEmpty)
     }
 
@@ -92,6 +218,9 @@ import Testing
             if case .enrolledEnvelope(table: PracticeSoloAttendanceTypedOutbox.table, _) = $0.record { true } else { false }
         })
         #expect(try store.preservedWorkSummary(for: replacement) == .init(moves: 0, attendanceChanges: 1, drafts: 0, otherChanges: 0))
+        let review = try store.preservedWork(for: replacement)
+        #expect(review.entries.map(\.title) == ["No-show"])
+        #expect(review.entries.first?.details.contains("12:00") == true)
     }
 
     @Test func combinesOlderSourcesAndRequiresTheCurrentExactBinding() throws {
