@@ -12,7 +12,9 @@ The arrows move one day, week, month, or year at a time, depending on the view. 
 
 Choose **Filter by client**, the circle with three lines, in **Day**, **Week**, **Month**, or **Year**. Search by name or nickname among active clients. Click the names you want. They turn blue. Click the filter button again to close the list and apply your choice.
 
-The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Click **Clear client filter** to the right of the filled filter button to see every client again.
+In Day, Week and Month, a group visit appears if you select any member. Selecting a named drop-in shows visits where you’ve included them in the plan or recorded that they came, whoever pays. If you select both the host and the drop-in, the visit appears once.
+
+The choice follows you between Calendar and **Overview** while SlotIt is open. Blackouts stay visible. **Year** keeps the same date grid. Click **Clear client filter** to the right of the filled filter button to see every client again.
 
 Scroll to see the rest of a busy week. Timed blackouts appear among the visits with their start and end times.
 
@@ -46,17 +48,23 @@ In Calendar, press **⌘N** to start a booking on the selected date. If you can 
 
 Enter a start time such as **3 pm** or **15:00**. For a single-digit hour with no **am** or **pm**, SlotIt uses the first matching time within your **Practice Hours** for the selected date. If your hours are 8 a.m. to 10 p.m. that day, **7:30** means 7:30 p.m. If both times fit, SlotIt uses the morning time. Press **Tab** to check the result. Add **am** or **pm** when neither time fits or when booking outside your usual hours. When the rest of the form is ready, press **Return**.
 
-SlotIt doesn’t deal in time zones. A meeting stays on the calendar at the time you booked, even when you travel.
+A visit stays at the time you booked, even when you travel.
 
-You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). Check that the time works for each participant. For a visit that runs past midnight, check both days. A visit ending exactly at midnight only needs room on the day it starts.
+You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). Check that the time works for each participant.
+
+A visit that runs past midnight appears on both dates, even when it repeats. For example, the same one-hour visit appears on Monday when it starts at 11:30 p.m. and on Tuesday when it ends at 12:30 a.m. A visit that ends at midnight appears only on the day it starts.
 
 A standing visit appears on each date it’s due. Looking at the calendar leaves it on the standing schedule. To book one of those dates in advance, open the client’s **History**, choose **Scheduled**, then **… → Book This Visit**. To promise a particular time, right-click the Day card and choose **Lock Time**. This also books that date if needed.
 
 Right-click a Day visit and choose **Open Client** to open the solo client or the group owner. Choose **Back** or press **⌘[** to return to that visit.
 
-Use the circle at the far right of the card to [record expected attendance](attendance.md#mark-sam-as-attended). Right-click a visit for **Attendees**, schedule changes, and any review the visit needs. Look for **$!** beside the visit name when a payment is due.
+Use the circle at the far right of the card to [record or review attendance](attendance.md#mark-sam-as-attended). Right-click a visit for **Attendees**, schedule changes, and any review the visit needs. Look for **$!** beside the visit name when a payment is due.
 
 After you save attendance, look under **Drop-in:** on the visit card to see which extra attendees came.
+
+### When the clocks change
+
+If the clocks move forward past a repeat’s usual start, you’ll see **Needs a new time**. In Day, find the repeat under **Needs a new time**. Choose **Edit Appointment…** to give that date another time, or **Skip This Visit…** if you won’t meet. Later repeats keep their usual time. If you restore the skipped visit, you’ll see the same choice again.
 
 ## Move an appointment
 

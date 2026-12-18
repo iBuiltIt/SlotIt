@@ -2,7 +2,9 @@
 
 Tap **Menu → Overview** and choose **Day**, **Week**, **Month**, or **Year**. Use the arrows by the date to move one period at a time, tap the date to jump to a date, or tap **Today** to return to the current period.
 
-Tap **Filter by client**, the circle with three lines, to choose whose visits count toward the hours and money shown. Selected names turn blue. Search narrows the list by name or nickname. Tap the filter again to apply your choice. A group visit counts once if any selected client is in it. The choice follows you back to Calendar. Tap **Clear client filter** beside the filled button to see the whole practice again.
+Tap **Filter by client**, the circle with three lines, to choose whose visits count toward the hours and money shown. Selected names turn blue. Search narrows the list by name or nickname. Tap the filter again to apply your choice. The choice follows you back to Calendar. Tap **Clear client filter** beside the filled button to see the whole practice again.
+
+A group visit counts if you select any member. You can also select a named drop-in on the plan or in the saved attendance, whoever pays. If you select both Sam and a friend who joined Sam’s visit, Overview counts their visit once.
 
 ## Read the hours
 

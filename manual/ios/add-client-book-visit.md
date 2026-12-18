@@ -12,7 +12,9 @@ With [payment tracking off](practice-setup.md#choose-whether-to-track-payments),
 
 ## Book an appointment
 
-Tap **Menu → Calendar → Day** and choose the date. For a single visit, [tap Available or Add](day-calendar.md#book-an-appointment). Choose Sam, check the start time and duration, then tap **Save**.
+Tap **Menu → Calendar → Day** and choose the date. For a single visit, [tap Available or Add](day-calendar.md#book-an-appointment). Choose Sam and check the start time.
+
+In **New Visit** and **New Standing Appointment**, choosing Sam fills in **Duration** with the length on Sam’s card. If you left it blank, SlotIt starts at 60 minutes. Tap the number to replace it for this booking, then tap **Save**.
 
 ### If the visit repeats
 

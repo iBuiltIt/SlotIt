@@ -12,7 +12,9 @@ In **Day**, **Week**, and **Month**, blue marks a one-time visit and purple mark
 
 Tap **Filter by client**, the circle with three lines, in **Day**, **Week**, **Month**, or **Year**. Tap **More** first if the button is tucked away. Search by name or nickname among active clients. Tap the names you want. They turn blue. Tap the filter button again to close the list and apply your choice.
 
-The choice follows you between Calendar and **Overview** while SlotIt is open. A group visit stays visible if any selected client is in it. Blackouts stay visible. **Year** keeps the same date grid. Tap **Clear client filter** to the left of the filled filter button to see every client again. If the button is tucked away, look under **More**.
+In Day, Week and Month, a group visit appears if you select any member. Selecting a named drop-in shows visits where you’ve included them in the plan or recorded that they came, whoever pays. If you select both the host and the drop-in, the visit appears once.
+
+The choice follows you between Calendar and **Overview** while SlotIt is open. Blackouts stay visible. **Year** keeps the same date grid. Tap **Clear client filter** to the left of the filled filter button to see every client again. If the button is tucked away, look under **More**.
 
 **Day** and **Week** show the names of active clients with a birthday on the date you’re viewing, even if they have no visit. A visit with that client, including as a drop-in, also shows a gift. In **Month**, open a date marked with a gift to see whose birthday it is. Birthday marks follow your client filter. In years without February 29, those birthdays appear on March 1.
 
@@ -30,21 +32,33 @@ If this is someone’s first visit, [add their client card](add-client-book-visi
 
 In **Day**, tap an open time range or its **+** to start a booking there. You can also tap **Add** to choose the time yourself. If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s ellipsis button.
 
-In **New Visit**, open the client and group picker. **Search names** finds any part of a client’s name or nickname or a group’s name. Clear the search to see every choice. **None** clears the selection. Choose a client or group, check the date, start time and duration, then tap **Save**.
+In **New Visit**, open the client and group picker. **Search names** finds any part of a client’s name or nickname or a group’s name. Clear the search to see every choice. **None** clears the selection. Choose a client or group, check the date and start time, then tap **Save** when the length is right.
+
+In **New Visit** and **New Standing Appointment**, choosing a client fills in **Duration** with their usual length, or 60 minutes if you left it blank on their card. Tap a filled number field to select the whole number and type a new one before saving.
 
 ![The iPhone client picker shows Search names and None above the available clients.](images/ios-new-visit-picker.png "Choose None to clear the current client or group.")
 
 ![New Visit on iPhone shows Avery Example selected and fields for Repeats, Date, Start time and Duration.](images/ios-new-visit.png "Check the date and time before saving the visit.")
 
-SlotIt doesn’t deal in time zones. A meeting stays on the calendar at the time you booked, even when you travel. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours). If the visit runs past midnight, check both dates.
+A visit stays at the time you booked, even when you travel. You can book outside [Practice Hours](practice-setup.md#set-your-practice-hours).
 
-A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. If you’ve promised a booked time, tap **…** on the visit and choose **Lock Time**. A padlock appears beside the visit name.
+A visit that runs past midnight appears on both dates, even when it repeats. For example, the same one-hour visit appears on Monday when it starts at 11:30 p.m. and on Tuesday when it ends at 12:30 a.m. A visit that ends at midnight appears only on the day it starts.
+
+A standing visit appears on each date it’s due. Viewing the date leaves the visit on the standing schedule. To book just this date at its usual time, tap **… → Book This Visit** on the unbooked repeat in Day. If you’ve promised that time, choose **Lock Time** instead. It books the visit and confirms the time. Look for the padlock beside the name.
+
+If you picked the wrong date, open **Calendar actions** and tap **Undo Book Visit** or **Undo Lock Time**. To put it back, tap **Redo Book Visit** or **Redo Lock Time** in the same menu.
 
 Tap a Day card to open its details. Day scrolls to bring the panel into view. Use **Attendees** to plan a future roster, include a drop-in, or correct a saved visit. For a flagged visit, choose the review shown in its details. [Record or correct attendance](attendance.md#mark-sam-as-attended) with the circle at the far right. When you track payments, the balance can appear beside the time. **$!** beside the visit name means payment is due.
 
+If Day can’t load attendance, balances or planned attendees, you can still see the schedule. Tap **Try Again** to bring back the missing details and attendance circle. **0 left** means SlotIt checked the balance and found no matching sessions. You can still record who came.
+
 After you save attendance, look under **Other attendees:** on the visit card to see which extra attendees came.
 
-Open the visit’s **…** menu and tap **Open Client** to open the booked client or group owner. Tap **Back** to return to the visit. Choose **Web Links**, when shown, to open a saved link. Use **Menu → Clients** from a card or History to go straight to the client list.
+Open the visit’s **…** menu and tap **Open Client** to open the client or group owner. Tap **Back** to return to the visit. Choose **Web Links**, when shown, to open a saved link. Use **Menu → Clients** from a card or History to go straight to the client list.
+
+### When the clocks change
+
+If the clocks move forward past a repeat’s usual start, you’ll see **Needs a new time**. In Day, tap **…** on the repeat. Choose **Edit Appointment…** to give that date another time, or **Skip This Visit…** if you won’t meet. Later repeats keep their usual time. If you restore the skipped visit, you’ll see the same choice again.
 
 ## Move an appointment
 

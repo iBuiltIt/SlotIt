@@ -291,7 +291,6 @@ Updated 2026-12-17.
   and reopened two durations with paid, free, and blank prices. It also
   replaced a solo price at the largest text size. The updated SlotIt Test
   is installed on iPhone 13. The owner’s walkthrough is pending.
-  The [Help backlog](help.md#open-help-work) covers the new layout.
 - The owner approved selecting the full value on focus in iPhone number and
   decimal keypad fields. This covers visit and default session lengths,
   recurring attendee counts, prepaid session quantities, and pricing.
@@ -376,8 +375,7 @@ Updated 2026-12-17.
   schedule actions, notes, and reminders when available. Click or tap **$**
   for a recorded charge or scheduled forecast. **$!** marks payment due.
   Mac still has the **Yes** hover and opens Day on double-click. iPhone
-  opens Day on tap. The manual pass captured Mac All Sessions with charged
-  and unpaid rows and iPhone Needs Attention after returning from Day.
+  opens Day on tap.
 - Mac Week has **Remove This Visit…** in the visit’s right-click menu.
   iPhone Week and Month have a minus button on eligible future visits.
   The Mac verification build showed the menu item and confirmed and
@@ -403,9 +401,10 @@ Updated 2026-12-17.
   scroll position in iPhone History. On iPhone 13 some longer time ranges
   still wrap when the balance is shown. Shared checks covered recovery after
   clearing drop-in attendance and review for competing outcomes.
-- Both Help editions explain the appointment colours and
-  **Differentiate Without Color**. The moved visit caption and twelve
-  illustrations show the current cards with fake appointments.
+- Both [Help editions](help.md) are current through the iCloud setup,
+  recovery, pricing, attendance and payment changes. Both offline bundles
+  generated successfully. The pictures use staged examples with fake
+  records. The next app builds will bundle this revision.
 
 ## Approved work
 
@@ -418,8 +417,8 @@ Updated 2026-12-17.
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
 - TestFlight 0.1 (6) is available to **Owner Verification** on Mac and
-  iPhone. Both archives include the updated Help and were signed for
-  production iCloud. The Mac archive includes Apple silicon and Intel.
+  iPhone. Both archives predate the latest Help revision and were signed
+  for production iCloud. The Mac archive includes Apple silicon and Intel.
   The walkthrough on the matching TestFlight installs is pending. Both
   builds are waiting for TestFlight App Review for the two approved
   **External Testers**, with automatic invitations on approval. Use fake

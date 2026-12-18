@@ -20,11 +20,13 @@ On the card, **Available Sessions** shows what the person has left. Tap **Purcha
 
 Use **Search** below the History title. Enter a weekday, a full date or a name. Open **Show sessions** to change what you’re searching. SlotIt starts in **Needs Attention** when this client has an issue to check now.
 
+Below **Show sessions**, **Available Sessions** lists the current balance for each package by length and group size. **Earlier sessions** shows any older credit separately. The balance is current even when you look up an old visit.
+
 **History** shows attended visits and named drop-ins. **Scheduled** lists upcoming and in-progress visits. In **Scheduled** and **All Sessions**, **Show Later Repeats** appears when another 90 days would add repeating visits. You can also search for a full date. **Skipped and Cancelled** includes skipped visits, cancellations and no-shows. Open **…** beside the visit. **Restore Visit** brings back a skipped standing visit. **Restore Booking** brings back an individually cancelled booking if the time is available. **All Sessions** searches across the lists, including visits you put to sleep.
 
-Look beside the date for the repeat symbol or padlock. The padlock marks an upcoming locked booking. Tap the row to open **Day**. Tap **Back** to return to the same place in History, or **Forward** to reopen the visit. In Day, choose **Open Client** or **Web Links** from the visit’s **…** menu when available. **Back** returns from the client card to the visit. **Menu → Clients** takes you straight to the list from a card or History. With iCloud connected, pull down in Clients or History to sync.
+Look beside the date for the repeat symbol or padlock. The padlock marks an upcoming locked booking. Tap the row to open **Day**. Tap **Back** to return to the same place in History, or **Forward** to reopen the visit. In Day, choose **Open Client** or **Web Links** from the visit’s **…** menu when available. **Back** returns from the client card to the visit. **Menu → Clients** takes you straight to the list from a card or History. Pull down in Clients or History to sync.
 
-![Avery’s iPhone History shows search, Needs Attention, Sessions left, a payment-due visit on December 3, and both navigation arrows.](images/ios-clients-history.png "Back from Calendar returns to the same History filter.")
+![Needs Attention shows five one-hour solo sessions left and a 90-minute visit marked $!.](images/ios-clients-history.png "Sam’s one-hour sessions don’t cover this 90-minute visit.")
 
 ## Check a charge or come back to an issue
 
@@ -32,11 +34,17 @@ With [payment tracking off](practice-setup.md#choose-whether-to-track-payments),
 
 The row shows a short charge, such as **1 session**, when this client used a prepaid session. Tap **$** for the breakdown of a recorded charge or an upcoming forecast. **$!** marks payment due.
 
-![In iPhone History, the December 4 row shows one session used, a note button, and a dollar button.](images/ios-client-history-charged.png "Tap the dollar button to see how the session was charged.")
+![Sam’s History shows four one-hour solo sessions left and one session charged on December 9, with note and dollar buttons.](images/ios-client-history-charged.png "Tap the note to read it or the dollar button to check the charge.")
 
 In **Needs Attention**, open the visit’s actions to [review a payment](follow-up.md#apply-a-session-to-an-unpaid-visit) or [set a reminder](follow-up.md#come-back-to-a-visit-later).
 
-Tap **…** for the actions that apply to the visit. **Attendees** and **Review Payment** come first when available, followed by conflict reviews, schedule changes, notes, and reminders. To [correct saved attendance](attendance.md#correct-attendance), choose **Attendees**. Turn off **Attendance recorded** and save to clear the outcome and return any session it used.
+### Record or correct attendance
+
+Open **… → Attendees** beside the visit. Check who came, including anyone marked **Planned away** who joined you after all. Add a named drop-in or a **Guest** under **Other Attendees**. If you track payments and someone pays separately, tap **$!** beside their name to switch to **$**. Check how many sessions match the visit length and the number of people each payer covers, then tap **Save**.
+
+In Day, the circle records a solo client or a full regular group right away. A planned absence, guest, drop-in or saved mark opens the panel so you can check the list and tap the circle to save. To [clear attendance](attendance.md#correct-attendance) in History, turn off **Attendance recorded** and tap **Save**. Any session used goes back to the payer.
+
+If the visit changed while you were editing, choose **Review Changes**. Compare the saved attendance and charge with your draft, including any session you’d return by clearing attendance. Choose **Use Saved Version** or **Keep My Changes** to return to editing. Choose **Save** to record the change.
 
 ## Add or read a session note
 
@@ -53,6 +61,12 @@ Tap **Edit Profile**. Update contact details, **Notes** or the **Price plan**. C
 Turn on **Birthday** or **Start date**, tap the date that appears, and choose the day. To remove a date, turn its switch off. Tap **Save** to keep your changes. New bookings must be on or after the start date. Existing bookings keep their dates.
 
 For a web page, scroll to **Web Links → Add Web Link**. Enter a name and address, then tap **Save**. Tap the link on the card to open it.
+
+For a document, tap **Edit Profile → Add File…**. Choose the document in Files, change **File label** if you like and tap **Save**. Tap the label on the card to preview the file.
+
+You can add a link on either device. The label syncs, but you choose the document on each device. On a new iPhone, tap **Locate File…** on the card. If the file moved, tap **… → Locate File…** beside its label. On Mac, use **Relink…** in **Edit Profile**.
+
+To rename the link, edit **File label**. To remove it, tap **Remove Link**. Tap **Save** to update the card on both devices. Removing a link leaves the document in place. Back up the document separately.
 
 ## Return to an unfinished edit
 

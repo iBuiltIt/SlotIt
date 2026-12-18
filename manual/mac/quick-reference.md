@@ -70,7 +70,7 @@ In **Sleep Until…**, choose a wake date. **Return** sets the reminder. **Escap
 
 ## Attendance and payment
 
-In Day, click the circle on the visit to record its expected attendees. To change who came, right-click the booked visit and choose **Attendees**. In History, open **… → Attendees**. [Record or correct attendance](attendance.md)
+In Day, click the circle to record a solo visit or a full group. A planned absence, drop-in, guest or saved mark opens **Attendees**. To change who came, right-click the booked visit and choose **Attendees**. In History, open **… → Attendees**. [Record or correct attendance](attendance.md)
 
 In a future visit’s **Attendees**, **Return** chooses **Save Attendees** when available. If you’re setting up a recurring guest, **Return** in their schedule chooses **Use Schedule**. Save the attendee list afterward.
 
@@ -98,7 +98,7 @@ In Week, Month, or Year, click a client or group to see the visits behind its to
 
 ## Understand a message on a visit
 
-**Needs a new time** means the visit doesn’t fit at its usual time. Open the date in Day to see what else is there. [Find a visit or change the schedule](day-calendar.md)
+**Needs a new time** means the visit doesn’t fit at its usual time. If the clocks change that day, [move or skip the repeat](day-calendar.md#when-the-clocks-change). Otherwise, check what else is booked in Day. [Find a visit or change the schedule](day-calendar.md)
 
 A red dot beside **History** on a client’s card means there’s a visit to check. Choose **History**, then **Needs Attention** to find it. [Follow up on a visit](follow-up.md)
 

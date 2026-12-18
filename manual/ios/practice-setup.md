@@ -1,5 +1,17 @@
 # Set up SlotIt
 
+## Open your practice on iPhone
+
+You’ll need an internet connection and iCloud to set up or recover your practice, even on one device. Use one Apple Account for SlotIt on this iPhone. If you already use SlotIt on a Mac, sign in with the same account. SlotIt checks iCloud and opens your practice.
+
+If you’re starting your first calendar, tap **Set Up SlotIt**. If you expected to see appointments, check that you’re signed in with your original Apple Account before starting a new calendar.
+
+![Set Up SlotIt on iPhone after the iCloud check, with a reminder to use the same Apple Account on Mac.](images/ios-practice-setup.png "Tap Set Up SlotIt to start your first calendar.")
+
+If you see **Recover Your SlotIt Data**, [check what happened on the other device](backup.md#restore-when-slotit-has-no-saved-work) before deciding which copy to open.
+
+## Open Settings
+
 Tap **Menu → Settings** to set your practice hours and choose whether to track payments.
 
 ![The iPhone workspace menu is open over Day, listing Calendar, Clients, Overview and Settings.](images/ios-workspace-menu.png "Open Settings here when you need Help or want to sync.")
@@ -14,12 +26,6 @@ SlotIt starts with **Track payments** on. If you only need the schedule and atte
 
 The setting applies to new attendance records, including visits you’ve already booked. Turning it back on brings back your saved pricing. You can still [look up earlier payments](client-history.md#check-a-charge-or-come-back-to-an-issue) while tracking is off.
 
-## Open your practice on iPhone
-
-At first launch, tap **Set Up SlotIt** to start with an empty calendar. If you already use SlotIt with iCloud, tap **Open From Mac or iCloud** and follow the prompts. To start from a file, tap **Restore Backup** and [check the backup preview](backup.md#restore-when-slotit-has-no-saved-work).
-
-![The iPhone setup screen offers Set Up SlotIt and Restore Backup.](images/ios-practice-setup.png "Start with an empty calendar or open a backup.")
-
 ## Set your practice hours
 
 Tap **Practice Hours** in Settings and choose a weekday. Set its start and end times. Tap **Add Time Range** to leave a break between working hours, or **Remove Time Range** for a day off. **Use Default Hours** restores that day to 8 a.m. to 10 p.m. Tap **Save**, then **Done** when you’ve finished the week.
@@ -30,13 +36,15 @@ Practice Hours set the initial range and available times in Day. You can still b
 
 ## Set your first rate
 
-If you track payments, tap **Pricing** in Settings. To sell Sam five one-hour visits, set a price for one person for 60 minutes. Choose **Currency**, enter 60 under **Duration in minutes**, and tap **Add Duration**. Set **Maximum people** to the largest group you price.
+If you track payments, tap **Pricing** in Settings. To sell Sam five one-hour visits, set a price for one person for 60 minutes. Choose **Currency**, enter 60 under **Duration in minutes**, and tap **Add Duration**. Set **Maximum people** to the largest group you price, from 1 to 100. If you lower the maximum, saving removes prices for larger groups from every plan.
 
-Tap **Add Plan** and enter a name you’ll recognize. Under **Session Price**, choose 60 minutes and enter the price for one person. For a two-person rate, enter the price for the whole visit. Leave a combination blank if you don’t sell it. Enter 0 if you offer it for free.
+Tap **Add Plan** and give it a name you’ll recognize. Under **Session Prices**, find **60 minutes** and enter your rate beside **1 person**. If you see clients in pairs, enter the total for the pair beside **2 people**. If you offer several lengths, tap a duration to show or hide its prices.
+
+Tap a filled price to replace the whole amount. To clear a rate, swipe left on its row and tap **Clear**. Leave the price blank if you don’t offer that session. Enter 0 for a free session.
 
 Tap **Back** in the lower-left corner to return to Pricing Settings and choose the **Default price plan**. New clients start with that plan. Tap **Forward** to reopen the plan or **Save** in Pricing Settings to finish.
 
-![The Example Rates plan on iPhone, with Back available and Forward dimmed in the lower-left corner.](images/ios-pricing-plan-navigation.png "Tap Back to return to Pricing Settings.")
+![Example Rates shows 60 minutes, CAD and prices for one, two and three people, with Back and Forward below.](images/ios-pricing-plan-navigation.png "Enter the total for each group size, then tap Back to return to Pricing Settings.")
 
 ## Set tax and package discounts
 
@@ -58,11 +66,13 @@ If you change your mind before saving prices, use **Revert Changes…** in Prici
 
 ## Sync with iCloud
 
-Open **Menu → Settings → Connect to iCloud**. If both copies have work, read the choices before uploading. **Keep This iPhone’s Data** leaves this iPhone on its existing copy.
+After the first online check, you can reopen your practice and save changes offline while SlotIt can confirm your Apple Account.
 
-![Connect to iCloud offers Open SlotIt Data from iCloud and Keep This iPhone’s Data.](images/ios-connect-practice.png "Use the option that matches the copy you want to open.")
+If you’ve signed out or switched accounts, sign back in with the Apple Account you used to set up SlotIt. If SlotIt can’t confirm the account, reconnect to the internet and tap **Check iCloud Again** when it appears.
 
-Once connected, check the **iCloud** section in Settings or tap **Sync Now**. You can also pull down in Clients or History. If an update is needed to sync, update SlotIt and reopen it. If a moved visit is waiting for its attendance record, let the other device finish syncing and check again.
+Check **Menu → Settings → iCloud** for changes waiting to sync. SlotIt retries while the app is active. To try right away, tap **Sync Now**. You can also pull down in Clients or History.
+
+Even after iCloud receives a change, your other device needs to sync before you’ll see it there. If a move is waiting for attendance, let the device where you recorded it finish syncing, then try again. If SlotIt asks for an update, install it and reopen the app.
 
 ![The iCloud section of Settings shows one change waiting to sync and a move waiting for its recorded attendance.](images/ios-attendance-sync-hold.png "Open Settings to check which changes still need to sync.")
 

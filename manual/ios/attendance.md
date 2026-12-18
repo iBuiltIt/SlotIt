@@ -4,7 +4,9 @@ Record who came from Day. If you track payments, SlotIt works out which prepaid 
 
 ## Mark Sam as attended
 
-Starting 15 minutes before the scheduled start, open **Menu → Calendar → Day**. Tap the circle at the far right of Sam’s visit to record that Sam came. If everyone expected came and there’s nothing extra to check, the circle saves the visit right away. If someone was planned away or a drop-in was expected, check the roster that opens and use the circle to save.
+Starting 15 minutes before the visit, open **Menu → Calendar → Day**. If Sam came alone as planned, tap the circle at the far right of the visit. That records Sam’s attendance. It works the same way for a regular group when everyone came.
+
+If someone was marked away or a guest or drop-in was expected, the circle opens the attendance panel. Check who came and who pays, then tap the circle again to save. If a regular missed the visit or someone joined you unexpectedly, tap the card to check the list before you save.
 
 If Sam had five prepaid one-hour solo sessions, **Available Sessions** on Sam’s card now shows four. Open **History** and tap **$** on the visit to see the charge.
 
@@ -14,7 +16,7 @@ You can also record a finished booking from **History → Needs Attention**. Ope
 
 ## Record a missed visit
 
-At the scheduled start, you can save a no-show. Open the Day card and clear each attendance checkbox. Tap the circle with the minus sign to save. In the History, choose **Skipped and Cancelled** to find the visit.
+At the scheduled start, you can save a no-show. Open the Day card and clear each attendance checkbox. Tap the circle with the minus sign to save. In **History**, choose **Skipped and Cancelled** to find the visit.
 
 ## Record a group or a drop-in
 
@@ -22,11 +24,11 @@ Tap the body of a Day card to open the attendance panel. Day scrolls to bring th
 
 ![Day shows Avery and the drop-in Robin checked and Blair unchecked. The payer count and symbol are beside Robin’s name.](images/ios-group-attendance.png "Check who came and who pays before tapping the save circle.")
 
-After you save, **Other attendees:** on the Day card lists the extra attendees who came. Someone without a client card appears as **Guest**. **$!** beside a drop-in’s name means they still owe for their own session. The number beside the saved check counts everyone who came. A named drop-in can find the visit in their own **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), saving records who came and uses no sessions.
+After you save, **Other attendees:** on the Day card lists the extra attendees who came. Someone without a client card appears as **Guest**. **$!** beside a drop-in’s name means they still owe for their own session. The number beside the saved check counts everyone who came. You’ll also find the visit in each named drop-in’s **History**. With [payment tracking off](practice-setup.md#choose-whether-to-track-payments), saving records who came and uses no sessions.
 
 ### If you track payments
 
-Beside a named drop-in, **$!** means the visit’s usual payer covers them. Tap the symbol to switch to **$** if the drop-in uses their own sessions. A regular group owner can cover the group even when they’re away. An attendee with **No Charge** on their profile can be marked present without using anyone’s credit.
+While you’re editing, **$!** beside a drop-in or group member means the visit’s usual payer covers them. Tap **$!** to switch to **$** if that person is paying separately. The group owner can cover the group even when they’re away. An attendee with **No Charge** on their profile can be marked present without using anyone’s credit.
 
 The count beside the payer shows the sessions that fit the visit length and the number of people they’re covering. **7×1** means seven sessions cover one person. **0×2** means none cover a pair. SlotIt uses the smallest package that fits, starting with the oldest purchase when two fit equally well.
 
@@ -36,17 +38,25 @@ If no session fits, you can still save who came. **$!** beside the visit name me
 
 Tap the saved check or no-show circle on a Day card to reopen the visit. Update the checkboxes, review the payer and counts, then use the circle to save. A different roster changes only this date. SlotIt returns a session that no longer applies and uses one that fits the revised visit.
 
-To clear the outcome, open **Attendees** on the Day card or from **…** in History. Turn off **Attendance recorded** and tap **Save**. The time stays booked and any session used for that outcome goes back to the balance it came from. Look in **Needs Attention** to record a finished visit again.
+To clear the outcome, choose **… → Attendees** on the visit in Day or History. Turn off **Attendance recorded** and tap **Save**. The time stays booked and any session used for that outcome goes back to the balance it came from. Look in **Needs Attention** to record a finished visit again.
+
+### If the visit changes while you’re editing
+
+Choose **Review Changes**. Compare **Currently saved** with **Your changes**, including who came and which sessions each payer uses. If you were clearing attendance, check which session would go back to the payer. Review the updated plan if it appears.
+
+Choose **Use Saved Version** to edit the saved attendance or **Keep My Changes**, when offered, to continue with your draft. To record the change, tap **Save** in **Attendees** or the circle in the Day panel.
 
 ## Keep a note for next time
 
-From the visit’s actions in Day or History, tap **Add Note…** or **Edit Note…**. Write the reminder and tap **Save**. If the date is still an unbooked repeat, the save can book that visit too.
+From the visit’s actions in Day or History, tap **Add Note…** or **Edit Note…**. Write your reminder. Tap **Save** for a booking or **Book & Save Note** for an unbooked repeat. That books just this date and saves its note.
 
 ![The iPhone Visit Note editor shows Avery Example, the visit date and time, and an empty note field.](images/ios-visit-note.png "Check the visit before you start writing.")
 
 As soon as you save a note, it’s available from the next eligible visit. In Day, tap the clock icon on the card to open **Previous Visit Note**. For an older note, open the original visit in History and tap its note icon. A note travels with its visit. To remove it, edit the note, clear the text and save.
 
-If SlotIt reopens an unfinished note, check the visit and finish the draft when you’re ready.
+If SlotIt reopens an unfinished note, check the date and time before you save. If you moved the booking, the draft follows it to the new time. For a repeat, **Book & Save Note** is available if the visit still matches the one you started writing about.
+
+If the visit was cancelled or another note was saved in the meantime, tap **Copy Draft** to keep your words. Paste them somewhere private before you tap **Discard Draft** and confirm. To decide later, tap **Done**. **Review Draft** brings you back. Finish or discard the draft before saving another note or profile.
 
 ![An unfinished iPhone Visit Note reopens with Bring the practice log in the note field and Save available.](images/ios-resumed-note.png "Review your unfinished note before saving it.")
 
@@ -58,7 +68,13 @@ Open **Menu → Review Sync Issues** and tap **Compare Note Versions** for the c
 
 ![At the largest iPhone text size, the combined note editor has a draft and shows Done and Save above it.](images/ios-combined-note-large-text.png "Scroll to the draft to review what you wrote before saving.")
 
-For a disputed solo outcome, tap **Review Attendance Conflict…**. For a group, open the flagged visit and choose the review in its details to compare the **Recorded Choices**. Compare who came, who paid, and which session or receipt each choice uses. Check the source and date if the payment was transferred from someone else.
+### When attendance needs review
+
+In **Day**, tap **…** on the visit, or tap the card to see its details. With VoiceOver, use the visit’s actions to open the same reviews.
+
+Open **Review Attendance Conflict…** to compare who came, who paid and which session or receipt each choice uses. For a transfer, check the source and date. For a solo visit, select the outcome, tap **Use Selected Outcome** or **Use**, then confirm **Save Attendance**.
+
+For a group or drop-in, check the names and charge before choosing a recorded roster or payer. Choosing one saves it right away.
 
 ![The attendance review compares Attended with one prepaid session and No-show with no charge. Both show the same booked time.](images/ios-solo-attendance-conflict.png "Check the session effect of the outcome you select before saving.")
 
@@ -66,9 +82,11 @@ For a disputed solo outcome, tap **Review Attendance Conflict…**. For a group,
 
 ![One attendance choice uses a linked receipt and the other uses a session transferred from Taylor.](images/ios-attendance-funding-conflict.png "Compare the receipt date with the transfer’s source and date.")
 
-![The group attendance editor compares keeping Taylor and Robin’s attendance with clearing it and returning the session.](images/ios-group-attendance-conflict.png "Tap the recorded outcome you want to keep and check the session effect before saving.")
+![The group attendance editor compares keeping Taylor and Robin’s attendance with clearing it and returning the session.](images/ios-group-attendance-conflict.png "Check the session first. Choosing a recorded outcome saves it.")
 
-In **Review Moved Visit…**, compare the original and new times with the recorded outcome. **Keep Outcome** keeps the recorded attendance. **Clear Attendance…** keeps the move and returns any prepaid session used for the visit. If the outcome was already cleared, use **Keep Attendance Cleared** when offered.
+### When a recorded visit moves
+
+If a solo or group visit says **Moved visit needs review**, tap **…** in Day or tap the card to open its details. Choose **Review Moved Visit…** before editing attendance again. Compare the original and new times with the recorded outcome. **Keep Outcome** keeps the recorded attendance. **Clear Attendance…** keeps the move and returns any prepaid session used for the visit. If the outcome was already cleared, use **Keep Attendance Cleared** when offered.
 
 ![The iPhone moved visit review shows the new 10 a.m. booking, the 9 a.m. time that was scheduled when attendance was recorded, and one session charged.](images/ios-moved-visit-review.png "Compare the booked time and the recorded charge before choosing Keep Outcome or Clear Attendance.")
 
@@ -82,19 +100,25 @@ In **Review Moved Visit…**, compare the original and new times with the record
 
 ![The clear attendance confirmation says prepaid sessions return to the balances that paid for the visit.](images/ios-clear-moved-group-attendance.png "Check where the sessions will go before confirming.")
 
-In **Review Billing Conflict…** or **Review Payment…**, compare the saved rates, policies or payment choices before saving. For a move competing with a cancellation, use **Review Cancellation Outcome…** in Day to see the session effect. If an overlapping group booking offers **Clear Attendance…**, check the returned session, clear attendance and reopen the schedule review.
+### When attendance holds up a booking change
 
-![After a visit rate is saved, Review Billing Conflict shows two guest prices that still need a decision.](images/ios-billing-policy-conflict.png "Choose which value to keep. If another setting needs review, SlotIt opens it after you save.")
+In Day, choose **Resolve Overlapping Attendance…**. Check which session will go back to the payer. If you want to remove that attendance record, choose **Clear Attendance**. Then open **Review Booking Conflict…** to move or cancel the booking.
 
-![Clear Attendance offers to return one session to Cameron’s two-person package before the overlapping visit can move.](images/ios-clear-recorded-group-overlap.png "Check where the session returns. After clearing attendance, reopen the schedule review.")
+![Clear Attendance offers to return one session to Cameron’s two-person package before the overlapping visit can move.](images/ios-clear-recorded-group-overlap.png "Check which session will go back to Cameron before you choose Clear Attendance.")
 
-In the iPhone review, tap **Outcome → Clear cancellation outcome** and read the session return before tapping **Save**.
+If a cancellation competes with a move, open **Review Cancellation Outcome…** in Day. To keep the moved time, tap **Outcome → Clear cancellation outcome**. Check which session will be returned, then tap **Save**.
 
 ![The iPhone cancellation review shows Clear cancellation outcome selected and says Returns 1 session.](images/ios-review-cancellation-outcome.png "Check the session return before saving. The moved time stays booked.")
 
 ## Compare competing payments
 
-Open **Review Payment…** for the visit. Under **Recorded Choices**, check the amount, date and number of sessions beside each purchase. Choosing a different payment can release the session held from a purchase.
+For **Review Billing Conflict…**, compare the rates or charging policies before recording attendance.
+
+![After a visit rate is saved, Review Billing Conflict shows two guest prices that still need a decision.](images/ios-billing-policy-conflict.png "Choose which value to keep. If another setting needs review, SlotIt opens it after you save.")
+
+Open **Review Payment…** in Day. For a balance due, [apply a session or record a purchase](follow-up.md#apply-a-session-to-an-unpaid-visit).
+
+Choosing a recorded payer saves that choice right away. Under **Recorded Choices**, check the amount, date and number of sessions beside each purchase. Choosing a different payment can release the session held from a purchase.
 
 ![Review Payment compares a $30 upgrade with a $220 purchase of two sessions.](images/ios-group-payment-choice.png "Check the purchase date and quantity beside Buy & Apply.")
 

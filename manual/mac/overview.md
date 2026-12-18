@@ -4,7 +4,9 @@ Choose **Overview** or press **⌥3** to see the time you’ve worked and what y
 
 Use the arrows beside the date or press **⌥←** or **⌥→** to move one day, week, month or year at a time. Choose a date to jump to the period that includes it. Choose **Today** to come back to the current period. Weeks start on Sunday.
 
-Click **Filter by client**, the circle with three lines, to choose whose visits count toward the hours and money shown. Selected names turn blue. Search narrows the list by name or nickname. Click the filter again to apply your choice. A group visit counts once if any selected client is in it. The choice follows you back to Calendar. Click **Clear client filter** beside the filled button to see the whole practice again.
+Click **Filter by client**, the circle with three lines, to choose whose visits count toward the hours and money shown. Selected names turn blue. Search narrows the list by name or nickname. Click the filter again to apply your choice. The choice follows you back to Calendar. Click **Clear client filter** beside the filled button to see the whole practice again.
+
+A group visit counts if you select any member. You can also select a named drop-in on the plan or in the saved attendance, whoever pays. If you select both Sam and a friend who joined Sam’s visit, Overview counts their visit once.
 
 ## Read the hours
 

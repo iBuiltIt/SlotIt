@@ -6,13 +6,13 @@ Record Sam’s payment for five one-hour visits on Sam’s client card. You can 
 
 Tap **Menu → Clients** and open Sam’s card. Under **Purchases**, tap **Buy Sessions**. Check the purchase date and **Pricing plan**. To price just this purchase differently, choose another plan in the form.
 
-Choose **60 minutes** and **1 person**, then enter 5 under **Sessions**. For a package that will also cover a guest, choose two people per session. If the combination has no price, [set a rate for it](practice-setup.md#set-your-first-rate).
+Choose **60 minutes** and **1 person**, then enter 5 under **Sessions**. Tap a filled number field to select the whole value and type its replacement. For a package that will also cover a guest, choose two people per session. If the combination has no price, [set a rate for it](practice-setup.md#set-your-first-rate).
 
 ![The iPhone Buy Sessions form shows the session count, price per session, subtotal, and percentage discount beside their values.](images/ios-buy-sessions.png "Check the session count and price. Scroll down to review the final total before recording the purchase.")
 
 Check the price per session, subtotal, discount and tax. If you change the price or discount, SlotIt updates the total as you type. Tap **Record** when the terms match the sale.
 
-You can also open **Record Purchase** from a visit’s payment review. Scroll through the form to check the plan, quantity and total. At larger text sizes field labels appear above the values.
+You can also open **Record Purchase** from a visit’s payment review. Scroll through the form to check the plan, quantity and total. Tap **Record** to save the receipt. SlotIt tries to [apply a matching session](follow-up.md#apply-a-session-to-an-unpaid-visit) to the visit.
 
 ![Record Purchase at the largest iPhone text size shows the full heading, purchase date, Cancel and Record.](images/ios-record-payment-purchase.png "Check who is buying the sessions before moving down the form.")
 
@@ -24,19 +24,23 @@ You can also open **Record Purchase** from a visit’s payment review. Scroll th
 
 Look under **Available Sessions** on Sam’s card. Booking Wednesday leaves all five sessions available. After you [record attendance](attendance.md) and use a session to pay for the visit, four are left.
 
-Sessions belong to the person who bought them. If one person pays for a [group](groups.md), buy the package on that person’s card and choose the number of people it should cover. Tap **Try Again** if SlotIt says the balance may be out of date.
+Sessions you record on a client’s card belong to that person. If one person pays for a [group](groups.md), buy the package on that person’s card and choose the number of people it should cover. Tap **Try Again** if SlotIt says the balance may be out of date.
 
 ## Find a receipt
 
-On the client’s card, tap **Purchase History** and open the purchase by date. In **Purchase Details**, check the saved plan and terms, including the number of sessions, the discount, tax and charge.
+For a personal receipt, tap **Purchase History** on the buyer’s card, even if they used the sessions for a group. For a purchase made by the group, open a member’s card, tap the group under **Groups** or **Past Groups**, then tap **Group Purchase History**.
+
+Open the purchase by date. In **Purchase Details**, check the saved plan and terms, including the number of sessions, the discount, tax and charge.
+
+If a group session didn’t cover everyone, tap **Review Overage…** in the group’s details. [Choose the visits](groups.md#settle-a-groups-overages), then apply matching prepaid sessions or waive the overage. Once you’ve settled them all, **Overage History… → Past Adjustments** shows what changed.
 
 ## Correct or remove a purchase
 
-Open the purchase and tap **Edit Purchase…** or **Delete Purchase…** when offered. To correct a discount or session price, update it and compare the total before tapping **Save**. SlotIt keeps the original currency and tax setting. The package still needs to cover sessions already used or transferred, including anyone who attended on the same session.
+In either purchase history, open the receipt and tap **Edit Purchase…**. Check the purchase date and quantity. To correct a discount or session price, update it and compare the total before tapping **Save**. SlotIt keeps the original currency and tax setting. Keep enough matching sessions to cover any that were used, transferred or assigned to group members.
 
-To remove an unused receipt, check the date, amount and quantity before confirming **Delete Purchase**. If sessions have been used or transferred, SlotIt explains why the receipt must stay.
+To remove an unused receipt, tap **Delete Purchase…** when offered. Check the date, amount and quantity before confirming **Delete Purchase**. If sessions have been used or transferred, SlotIt explains why the receipt must stay.
 
-If you just used **Record Purchase** in **Review Payment** from **History → Needs Attention**, finish the review and open **Menu → Calendar → Day**. Tap **Calendar actions → Undo Purchase** when offered. Open **More** first if needed. Check **Purchase History** for the receipt. **Redo Purchase** puts it back.
+If you just recorded a purchase in **Review Payment** and no session was applied, finish the review and open **Menu → Calendar → Day**. Tap **Calendar actions → Undo Purchase** when offered. Open **More** first if needed. Check **Purchase History** for the receipt. **Redo Purchase** puts it back.
 
 ![The iPhone Day Calendar actions menu shows Undo Purchase.](images/ios-undo-payment-purchase.png "Undo the purchase from Day, then check Purchase History for the receipt.")
 
@@ -46,7 +50,7 @@ Open the sender’s card and tap **Transfer Sessions…** under **Purchases**. S
 
 ## Review conflicting changes to a receipt
 
-Open the receipt in **Purchase History** and tap **Review Purchase Conflict…** if available. For a group-owned receipt, open the group from a member’s card. Under **Purchases** in Group Details, tap **Review Purchase Conflict…**. Compare each choice’s date, package, discount and total before saving, including the terms of any receipt you’d keep instead of deleting.
+Open the disputed receipt in **Purchase History** or **Group Purchase History** and tap **Review Purchase Conflict…**. You can also open the review under **Purchases** in the group’s details. Compare each choice’s date, package, discount and total before saving, including the terms of any receipt you’d keep instead of deleting.
 
 ![The purchase review offers keeping a two-session receipt or deleting the purchase.](images/ios-purchase-conflict.png "Check the date, quantity and total before choosing.")
 
@@ -64,7 +68,9 @@ In **Menu → Calendar → Day**, tap the action button beside either visit and 
 
 ![Review Prepaid Session shows Morgan’s 9 a.m. visit selected to keep the session. Robin’s 11 a.m. visit needs separate payment.](images/ios-prepaid-session-review.png "Compare the visit times and read what each choice does to its transfer.")
 
-Tap the visit that keeps the session, then tap **Save Choice**. Both visits stay attended. The other visit needs payment. Open **Review Payment…** for that visit to apply a different session or record its payment.
+Tap the visit that keeps the session, then tap **Save Choice**. Both visits stay attended. Open **Review Payment…** on the visit that gave up the session. You can usually [apply another session or record a purchase](follow-up.md#apply-a-session-to-an-unpaid-visit).
+
+If SlotIt says it can’t apply a session to this attendance record, the visit stays unpaid. Check **Purchase History** on the payer’s card for a receipt before recording another purchase. A new purchase alone won’t settle this visit.
 
 On a held visit, open **More actions → Review Prepaid Session…** when it is offered. Tap the held visit itself to review the competing booking times.
 

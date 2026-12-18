@@ -24,7 +24,7 @@ Under **Other Attendees**, tap **Find a client or guest** to search or choose a 
 
 ![The enlarged iPhone Attendees editor has Cancel and Save in its header, a payer symbol beside Robin, and search and Guest below.](images/ios-planned-attendees-large-text.png "Tap the payer symbol on the drop-in’s row to choose whose sessions they’ll use.")
 
-If the attendee list is out of date or can’t be read, tap **Retry Attendees** before using it.
+If the list has changed, tap **Review Latest Plan** before editing it. If SlotIt can’t load the plan, tap **Try Again**.
 
 ## Include someone for several visits
 
@@ -41,6 +41,22 @@ To change the remaining dates, open the visit where the change should start. Sel
 [Compare competing attendance results](attendance.md#compare-saved-notes-or-attendance) when the group visit has a recorded choice on each device.
 
 Tap the group’s Day card. [Check who came and who pays](attendance.md#record-a-group-or-a-drop-in), then tap the circle at the far right to save. Use **Attendees** on that card to include a drop-in.
+
+## Find a group receipt
+
+Open a member’s card and tap the group under **Groups** or **Past Groups**. Tap **Group Purchase History**, then the receipt. To correct it, tap **Edit Purchase…**, check the date, quantity and total, then tap **Save**. Keep enough sessions to cover those already used or assigned.
+
+If you see **Review Purchase Conflict…**, [compare the receipts](purchases.md#review-conflicting-changes-to-a-receipt) before keeping one. If a member bought the sessions on their own card, look in that person’s **Purchase History**.
+
+## Settle a group’s overages
+
+Say you used a two-person session when three people came. Open the group from **Groups** or **Past Groups** and tap **Review Overage…**. Under **Action**, choose how to cover the extra places, then tap the dates under **Choose Visits**. If a visit needs review in Calendar, take care of that first.
+
+**Apply Prepaid Sessions** returns the smaller session and uses one that covers everyone billed together. Check whose session will be used, then look at the balances under **Sessions After Saving**. Only visits with matching credit count toward the total on the button. For one visit, tap **Settle 1 Visit**.
+
+**Waive Overage** keeps the original charge and lets the extra people join at no additional cost. Check the dates and the number of overages before you confirm. For one visit, tap **Waive 1 Overage**.
+
+Look under **Past Adjustments** to see which sessions went back and which overages you waived. When there’s nothing left to settle, tap **Overage History…** to find that list.
 
 ## Change the members or the owner
 
@@ -76,7 +92,7 @@ Before choosing **Keep Disband**, check the cutoff and bookings to cancel. Choos
 
 ![A message under Keep Disband directs the person to Review Session Assignments before saving.](images/ios-disband-assignment-hold.png "Settle the competing assignments in the sync controls before you disband the group.")
 
-If Day shows **Attendee plan needs review**, tap **Review Attendee Plan Conflict…** in the visit’s actions and compare the guest, dates and payer. Finish that review before recording attendance. For competing recurring end dates, tap **Review End Dates…** in **Menu → Review Sync Issues** and check the first date the guest will stop appearing.
+If Day shows **Attendee plan needs review**, tap **Review Attendee Plan…** in the visit’s actions and compare the guest, dates and payer. Finish that review before recording attendance. For competing recurring end dates, tap **Review End Dates…** in **Menu → Review Sync Issues** and check the first date the guest will stop appearing.
 
 ![Review Attendee Plans confirms that a choice has been saved and shows two alternatives for another drop-in.](images/ios-attendee-field-conflict.png "Review the remaining drop-in separately before saving a second choice.")
 

@@ -14,7 +14,7 @@ Tap **Menu → Settings → About SlotIt** to see the version and notices.
 
 Choose **Day**, **Week**, **Month**, or **Year** above the calendar. Tap a date in Year to open the month. In Month, tap a day and choose **Open Day**. **Today** returns to the current date.
 
-In Day, tap an open time range or its **+** to book a visit. Touch and hold an unlocked visit without saved attendance to drag it to another time. Tap its card for **Edit Visit…** or **Attendees**. Use the far-right circle to record or correct attendance. Touch and hold a blackout to edit it.
+In Day, tap an open time range or its **+** to book a visit. Touch and hold an unlocked visit without saved attendance to drag it to another time. Tap its card for **Edit Visit…** or **Attendees**. Tap the far-right circle to record a solo visit or a full group. A planned absence, drop-in, guest or saved mark opens the attendance panel. Touch and hold a blackout to edit it.
 
 If **Add** or **Calendar actions** is tucked away, tap **More**, the toolbar’s ellipsis button. **Calendar actions** also lists the changes you can undo or redo. [Find a visit or change the schedule](day-calendar.md)
 
@@ -28,7 +28,7 @@ To book two people who come together, open the usual payer’s card and tap **Cr
 
 ## Understand a message on a visit
 
-**Needs a new time** means the visit doesn’t fit at its usual time. Open the date in Day to see what else is there. [Move the visit](day-calendar.md#move-an-appointment)
+**Needs a new time** means the visit doesn’t fit at its usual time. If the clocks change that day, [move or skip the repeat](day-calendar.md#when-the-clocks-change). Otherwise, check what else is booked in Day. [Move the visit](day-calendar.md#move-an-appointment)
 
 A red dot on **Clients** or beside **History** means somebody has a visit to check. Open their **History** and use **Needs Attention** to find it. [Follow up on a visit](follow-up.md)
 

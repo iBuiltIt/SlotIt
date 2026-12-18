@@ -8,7 +8,7 @@ Tap **…** beside the visit to see the available actions.
 
 If a booked visit ended earlier today, it may just need [attendance](attendance.md#mark-sam-as-attended). A group visit can appear for several people. Recording who came from one person’s log updates the same visit for everyone.
 
-**Needs a new time** means the visit no longer fits. It might overlap another standing visit or the client’s availability may have changed. Tap the History row to open Day, then [move the visit](day-calendar.md#move-an-appointment).
+**Needs a new time** means the visit no longer fits. The time may overlap another visit or fall outside the client’s availability. If the clocks skip that time, you can [move or skip the repeat](day-calendar.md#when-the-clocks-change). Tap the History row to open Day, then [move the visit](day-calendar.md#move-an-appointment).
 
 For **Paused by blackout**, look in Calendar for the affected date. There you can [move, cancel or skip the visit](day-calendar.md#block-time-for-the-practice).
 
@@ -22,9 +22,15 @@ If payment is due, you can review it as soon as you save attendance, even before
 
 ![The iPhone Day menu for Avery’s unpaid visit includes Review Payment.](images/ios-day-payment-actions.png "Use Review Payment on the visit after you save attendance.")
 
-Start with the name on the payment. If you see **Choose Payer…**, select the group member who’s paying and choose **Change Payer**. If there’s already a name and someone else is paying, use **Change Payer…** when offered.
+Say you moved Sam’s group visit and changed its length from an hour to 90 minutes. If you kept the original charge, the calendar shows 90 minutes and **Review Payment** shows **60 min charged**.
 
-If you see **Apply Prepaid Session**, choose it to use one of that person’s sessions for the visit. If you see **Record Purchase…**, [record the purchase](purchases.md#sell-five-sessions-to-sam), then choose **Apply Prepaid Session** when you return to the review.
+If you see **Choose Payer…**, select the group member who’s paying and choose **Change Payer**. If there’s already a name and someone else is paying, use **Change Payer…** when offered.
+
+**Available to apply** means a session fits and you haven’t used it for this visit yet. Tap **Apply Prepaid Session**, check the session and tap **Apply Session** to confirm.
+
+If Sam buys more sessions, tap **Record Purchase…** and [enter the sale](purchases.md#sell-five-sessions-to-sam). SlotIt saves the receipt and tries to apply a matching session to this visit.
+
+If the receipt was saved but the visit still needs payment, check **Purchase History** on the payer’s card. If the receipt is there, reopen **Review Payment** and tap **Apply Prepaid Session** if it’s available.
 
 When a guest joins a pair, you may see **Buy & Apply 3-Person Session…**. That lets you buy the package and pay for this visit in one save. If the pair already has a two-person session, you have other ways to [cover the extra person](#cover-an-extra-person).
 
@@ -46,7 +52,7 @@ In **Review Payment…**, choose what you agreed with the payer. The choices dep
 
 **Waive Overage…**, when offered, keeps the session already used and closes the extra charge. Choose **Waive Overage** to confirm.
 
-If two devices saved different payments for the same drop-in, reopen the visit’s attendance and open **Review Payment** when offered. Compare the purchaser, receipt, and amount. **Keep Upgrade** shows the price difference for the extra places. **Keep No Charge** keeps the selected places complimentary. When both devices recorded actual purchases, read the receipt amounts and remaining sessions before making a choice.
+If two devices saved different payments for the same drop-in, open **Review Payment…** in Day. Compare the purchaser, receipt, and amount. **Keep Upgrade** shows the price difference for the extra places. **Keep No Charge** keeps the selected places complimentary. When both devices recorded actual purchases, read the receipt amounts and remaining sessions before making a choice.
 
 ## Come back to a visit later
 

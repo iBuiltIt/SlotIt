@@ -72,7 +72,9 @@ In Day, right-click either visit and choose **Review Prepaid Session…**. On th
 
 ![Which visit should this payment cover shows Morgan’s 9 a.m. visit selected to keep the prepaid session. Robin’s 11 a.m. visit needs separate payment.](images/mac-prepaid-session-review.png "Check which visit will need separate payment and which transfer will be released.")
 
-At **Which visit should this payment cover?**, choose the visit that keeps the session and choose **Save Choice**. Both visits stay attended. The other visit needs payment. Open **Review Payment…** for that visit to apply a different session or record its payment.
+At **Which visit should this payment cover?**, choose the visit that keeps the session and choose **Save Choice**. Both visits stay attended. Open **Review Payment…** on the visit that gave up the session. You can usually [apply another session or record a purchase](follow-up.md#apply-a-session-to-an-unpaid-visit).
+
+If SlotIt says it can’t apply a session to this attendance record, the visit stays unpaid. Check the payer’s card for an earlier receipt before recording another purchase. Choose **Purchases** or, with payment tracking off, **Purchase History**. A new purchase alone won’t settle this visit.
 
 If the visit is on hold, check the booking and prepaid-session issues separately. Open the payment review from the hold row when it offers that action.
 

@@ -1,5 +1,15 @@
 # Set up SlotIt
 
+## Open your practice on Mac
+
+You’ll need an internet connection and iCloud to set up or recover your practice, even on one device. Use one Apple Account for SlotIt on this Mac. If you already use SlotIt on iPhone, sign in with the same account and choose **Sync Existing SlotIt Data** when offered.
+
+To start your first calendar, choose **Set Up SlotIt**. If you expected to see appointments, check that you’re signed in with your original Apple Account before starting a new calendar.
+
+If you see **Recover Your SlotIt Data**, [check what happened on the other device](backup.md#restore-when-slotit-has-no-saved-work) before deciding which copy to open.
+
+## Open Settings
+
 Open **SlotIt → Settings…** to set your practice hours and choose whether to track payments.
 
 ## Choose whether to track payments
@@ -18,7 +28,7 @@ The hours set the initial range and available times you see in Day. You can stil
 
 ## Set your first rate
 
-If you track payments, choose the **Currency** you charge in. To sell Sam five one-hour visits, set a price for one person for 60 minutes. With the currency list open, you can type a code and press Return. Under **Sessions**, enter 60 in **Minutes** and choose **Add Duration** or press Return. Add any other lengths you sell the same way. Leave **Maximum people per session** at 1 for solo visits, or enter the largest number of people one session can cover.
+If you track payments, choose the **Currency** you charge in. To sell Sam five one-hour visits, set a price for one person for 60 minutes. With the currency list open, you can type a code and press Return. Under **Sessions**, enter 60 in **Minutes** and choose **Add Duration** or press Return. Add any other lengths you sell the same way. Set **Maximum people per session** to the largest group you price, from 1 to 100. Leave it at 1 for solo visits. If you lower the maximum, saving removes prices for larger groups from every plan.
 
 Under **Pricing Plans**, choose **Add Plan** and give it a name you’ll recognize, such as Standard. Choose the plan you usually use under **Default price plan**. New client cards start with that plan.
 
@@ -32,13 +42,13 @@ Under **Sales Tax**, enter your **Tax rate (%)**. Leave it at zero if you don’
 
 If you charge the same price per visit whatever the quantity, leave **Package Discounts** at zero. To give a discount starting with five sessions, choose **Add Discount Band**. In the first row, enter 4 under **Through** and 0 under **Discount (%)**. The next row starts at five. Enter your discount percentage there and leave **Through** at **No limit**. When Sam buys five sessions together, SlotIt will suggest that discount for the whole purchase.
 
-Choose **Save Pricing** or press **⌘S**. You’re ready to [add a client and book a visit](add-client-book-visit.md) or [record a purchase](purchases.md).
+Choose **Save Pricing** or press **⌘S**. SlotIt saves the rates on your Mac and queues them for iCloud automatically. Check **Settings → iCloud** for changes waiting to sync. You’re ready to [add a client and book a visit](add-client-book-visit.md) or [record a purchase](purchases.md).
 
 ## Change a rate or give someone a different plan
 
 To change what you charge, open **Settings**, select the plan under **Session Prices**, edit the price and choose **Save Pricing**. New quotes use the new rate. Earlier receipts keep the terms you recorded. If you change currency, review each price before saving. The numbers stay as entered.
 
-If another device saved pricing while you were editing, your draft can no longer be saved. Note the changes you still want to make. Choose **Reload Saved Pricing… → Discard Changes & Reload**, then review the current rates before entering your changes again.
+If another device saved pricing while you were editing, your draft can no longer be saved. Note the changes you still want to make. Choose **Reload Saved Settings**, then review the current rates before entering your changes again.
 
 If some clients pay a different rate, add a second plan and fill in its prices. To give an existing client that plan, open their card in **Clients**, choose **Edit Profile**, set **Price plan** and choose **Save Profile**. Changing the default in Settings affects clients you add from then on. For a single sale, you can choose a different plan when you [record the purchase](purchases.md).
 
@@ -46,15 +56,19 @@ If you change your mind before saving, choose **Revert Changes** to bring back y
 
 ## Sync with iCloud
 
-To open shared data on a Mac you’ve just set up, choose **Sync Existing SlotIt Data** when offered.
+After the first online check, you can reopen your practice and save changes offline while SlotIt can confirm your Apple Account.
 
-If your build offers iCloud and is connected, open **Settings** and look under **iCloud** for the sync status or choose **Sync Now**. If SlotIt says an update is needed to sync, install the update, reopen SlotIt and sync again. Previously saved edits are still on the device. If a moved visit is waiting for its attendance record, let the other device finish syncing the attendance and check the status again.
+If you’ve signed out or switched accounts, sign back in with the Apple Account you used to set up SlotIt. If SlotIt can’t confirm the account, reconnect to the internet and choose **Verify iCloud Account** when it appears.
+
+Check **Settings → iCloud** for changes waiting to sync. SlotIt retries while the app is active. To try right away, choose **Sync Now**.
+
+Even after iCloud receives a change, your other device needs to sync before you’ll see it there. If a move is waiting for attendance, let the device where you recorded it finish syncing, then try again. If SlotIt asks for an update, install it and reopen the app.
 
 ![Connected Mac Settings shows the last sync time and Sync Now under iCloud, with Track payments checked directly above Currency.](images/mac-practice-sync-settings.png "Open Settings and choose Sync Now to check for changes on a connected Mac.")
 
 ## Review changes from another device
 
-Open **Review Sync Issues** from the sync controls. Choose the item that needs a decision. For disputed calendar settings, choose **Review Calendar Changes…**. Compare the saved hours, availability, preferred time, blackout, repeating appointment or reminder. Choose **Save Choice** to keep the selected change, or **Skip for Now** to come back later.
+Choose **Review Sync Issues** beside **Overview**. Choose the item that needs a decision. For disputed calendar settings, choose **Review Calendar Changes…**. Compare the saved hours, availability, preferred time, blackout, repeating appointment or reminder. Choose **Save Choice** to keep the selected change, or **Skip for Now** to come back later.
 
 ### Compare plans and rates
 

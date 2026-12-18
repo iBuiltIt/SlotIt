@@ -46,7 +46,13 @@ In **History**, **Yes** under **Charged** means this client used a prepaid sessi
 
 If there’s a red dot beside **History**, choose **Needs Attention** to see which visits need you. From there you can [review a payment](follow-up.md#apply-a-session-to-an-unpaid-visit) or [set a reminder for later](follow-up.md#come-back-to-a-visit-later).
 
-Open **…** for the actions that apply to the visit. **Attendees** and **Review Payment…** come first when available, followed by conflict reviews, schedule changes, notes, and reminders. To [correct saved attendance](attendance.md#correct-attendance), choose **Attendees**. Turn off **Attendance recorded** and save to clear the outcome and return any session it used.
+### Record or correct attendance
+
+Open **… → Attendees** beside the visit. Check who came, including anyone marked **Planned away** who joined you after all. Add a named drop-in or a **Guest** under **Other Attendees**. If you track payments and someone pays separately, click **$!** beside their name to switch to **$**. Check how many sessions match the visit length and the number of people each payer covers, then choose **Save**.
+
+In Day, the circle records a solo client or a full regular group right away. A planned absence, guest, drop-in or saved mark opens **Attendees** so you can check the list and choose **Save**. To [clear attendance](attendance.md#correct-attendance) in History, turn off **Attendance recorded** and choose **Save**. Any session used goes back to the payer.
+
+If the visit changed while you were editing, choose **Review Changes**. Compare the saved attendance and charge with your draft, including any session you’d return by clearing attendance. Choose **Use Saved Version** or **Keep My Changes** to return to editing. Choose **Save** to record the change.
 
 ## Add or read a session note
 
@@ -66,7 +72,9 @@ To remove a date, click **Clear** beside it. Choose **Save Profile** to keep you
 
 To keep a document handy, use the plus beside **Files** and choose the file on this Mac. Under **URLs**, use the plus for a web address. Give each link a name you’ll recognize and save the profile. Click the name on the card to open it. You can also open the links from **Files** or **URLs** on a booked Day card when available.
 
-If a file moved, or you restored a SlotIt backup on another Mac, choose **Edit Profile**. Under **Files**, click **Relink…** on the existing entry, choose the file on this Mac, then choose **Save Profile**. The same name now opens the file you chose. SlotIt keeps a link to the file. Keep a separate backup of the document itself.
+You can add a link on either device. The label syncs, but you choose the document on each device. On iPhone, use **Locate File…** on the card.
+
+For a link you added on iPhone, a file that moved or a link you restored from a backup, choose **Edit Profile**. Under **Files**, click **Relink…** on the existing entry, choose the file on this Mac, then choose **Save Profile**. The same name now opens the file you chose. SlotIt keeps a link to the file. Keep a separate backup of the document itself.
 
 ## Return to an unfinished edit
 
