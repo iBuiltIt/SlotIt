@@ -5,6 +5,28 @@ import SlotItStore
 import Testing
 
 @Suite struct DevelopmentPracticeSyncConnectivityTests {
+    @Test func onlyQuietCopiesCheckForMissedRemoteChanges() {
+        #expect(PracticeSyncEngineStatus.idle.canCheckForRemoteChanges)
+        #expect(PracticeSyncEngineStatus.caughtUp(Date()).canCheckForRemoteChanges)
+        let blocked: [PracticeSyncEngineStatus] = [
+            .pending(1), .offline, .syncing, .failed(code: nil), .accountChanged, .accountUnavailable,
+            .storageFull, .restoring, .recoveryRequired(.missingZone), .updateRequired, .unreadableChange,
+            .operationCollision,
+        ]
+        for status in blocked { #expect(!status.canCheckForRemoteChanges) }
+    }
+
+    @Test func automaticRetryFollowsPendingSendsButLeavesReviewStatesAlone() {
+        #expect(PracticeSyncEngineStatus.offline.automaticRetryDelay == .seconds(5))
+        #expect(PracticeSyncEngineStatus.pending(1).automaticRetryDelay == .seconds(15))
+        let stopped: [PracticeSyncEngineStatus] = [
+            .idle, .syncing, .caughtUp(Date()), .pending(0), .failed(code: nil),
+            .accountChanged, .accountUnavailable, .storageFull, .restoring, .recoveryRequired(.missingZone),
+            .updateRequired, .unreadableChange, .operationCollision,
+        ]
+        for status in stopped { #expect(status.automaticRetryDelay == nil) }
+    }
+
     @Test func directAndWrappedTransportFailuresApplyOnlyToAnAcceptedPracticeStatus() {
         let disconnected = url(.notConnectedToInternet)
         let lost = url(.networkConnectionLost)

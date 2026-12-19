@@ -4,44 +4,117 @@ import SlotItSync
 import Testing
 
 @Suite struct DevelopmentPracticeAccountSettingsTests {
-    @Test func switchingAccountsPreservesTheLegacyAndNewChoices() throws {
+    @Test func anotherAccountCannotStartSetupOrReplaceTheOriginalSelection() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let settings = DevelopmentPracticeAccountSettings(directory: directory)
+        let original = try makeBinding(owner: "First Example")
+        let second = try makeBinding(owner: "Second Example")
+        #expect(try settings.selection(for: original.account) == nil)
+        try settings.save(verifiedAccount: original.account, identity: nil, binding: nil)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try settings.selection(for: second.account)
+        }
+        let token = Data([1, 2])
+        let location = Data([5])
+        try settings.save(verifiedAccount: original.account, identity: token, binding: original, location: location)
+        let reopened = DevelopmentPracticeAccountSettings(directory: directory)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try reopened.selection(for: second.account)
+        }
+        for binding in [nil, second] {
+            #expect(throws: PracticeSyncError.wrongAccount) {
+                try reopened.save(verifiedAccount: second.account, identity: Data([3]), binding: binding)
+            }
+        }
+        #expect(try reopened.cachedIdentity() == token)
+        #expect(try reopened.binding(for: original.account) == original)
+        #expect(try reopened.selection(for: original.account)?.location == location)
+    }
+
+    @Test func buildSixSelectionWithoutDriveTokenSurvivesUpgradeAndReplacement() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let accounts = directory.appending(path: "Accounts")
+        try FileManager.default.createDirectory(at: accounts, withIntermediateDirectories: true)
+        let original = try makeBinding(owner: "First Example")
+        let other = try makeBinding(owner: "Second Example")
+        let location = Data([5])
+        let previous = DevelopmentPracticeAccountSettings.Selection(binding: original, location: location)
+        try JSONEncoder().encode(previous).write(to: accounts.appending(path: "first.json"))
+        let settings = DevelopmentPracticeAccountSettings(directory: directory)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try settings.save(verifiedAccount: other.account, identity: nil, binding: nil)
+        }
+        #expect(try settings.binding(for: original.account) == original)
+        let next = PracticeSyncBinding(account: original.account, practiceID: original.practiceID,
+            generation: .init(number: 2, zone: .init(ownerName: original.account.userRecordName),
+                              baseline: try PracticeSyncBaseline(operations: [])))
+        try settings.save(verifiedAccount: original.account, identity: nil, binding: next)
+        let reopened = DevelopmentPracticeAccountSettings(directory: directory)
+        #expect(try reopened.binding(for: original.account) == next)
+        #expect(try reopened.selection(for: original.account)?.location == location)
+    }
+
+    @Test func ambiguousOrUnreadableOldSelectionsNeverOfferSetup() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let accounts = directory.appending(path: "Accounts")
+        try FileManager.default.createDirectory(at: accounts, withIntermediateDirectories: true)
+        let settings = DevelopmentPracticeAccountSettings(directory: directory)
+        let first = try makeBinding(owner: "First Example")
+        let second = try makeBinding(owner: "Second Example")
+        let url = accounts.appending(path: "first.json")
+        try Data().write(to: url)
+        #expect(throws: DecodingError.self) { try settings.selection(for: first.account) }
+        for binding in [first, second] {
+            let selection = DevelopmentPracticeAccountSettings.Selection(binding: binding)
+            try JSONEncoder().encode(selection).write(to: binding == first ? url : accounts.appending(path: "second.json"))
+        }
+        for binding in [first, second] {
+            #expect(throws: PracticeSyncError.wrongAccount) { try settings.selection(for: binding.account) }
+        }
+    }
+
+    @Test func legacyBindingRejectsAnotherAccountBeforeUpdatingTheCache() throws {
         struct Legacy: Encodable {
             let identity: Data
             let binding: PracticeSyncBinding
         }
-        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let original = try makeBinding(owner: "First Example")
         let second = try makeBinding(owner: "Second Example")
-        let originalToken = Data([1, 2])
         let settings = DevelopmentPracticeAccountSettings(directory: directory)
-        try JSONEncoder().encode(Legacy(identity: originalToken, binding: original))
-            .write(to: directory.appending(path: "SyncSettings.json"))
-
+        let bytes = try JSONEncoder().encode(Legacy(identity: Data([1]), binding: original))
+        let file = directory.appending(path: "SyncSettings.json")
+        try bytes.write(to: file)
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try settings.save(verifiedAccount: second.account, identity: nil, binding: nil)
+        }
+        #expect(try Data(contentsOf: file) == bytes)
         #expect(try settings.binding(for: original.account) == original)
-        #expect(try settings.binding(for: second.account) == nil)
-        #expect(try settings.cachedIdentity() == originalToken)
-        try settings.save(verifiedAccount: second.account, identity: Data([3]), binding: nil)
-        #expect(try settings.binding(for: second.account) == nil)
+    }
+
+    @Test func interruptedSetupWithOnlyAnOlderIdentityRequiresThatAccount() throws {
+        struct Cache: Encodable {
+            let account: PracticeSyncAccount
+            let token: Data
+        }
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let original = try makeBinding(owner: "First Example")
+        let other = try makeBinding(owner: "Second Example")
+        let identity = try JSONEncoder().encode(Cache(account: original.account, token: Data([1])))
+        try JSONEncoder().encode(["identity": identity]).write(to: directory.appending(path: "SyncSettings.json"))
+        let settings = DevelopmentPracticeAccountSettings(directory: directory)
+        #expect(throws: PracticeSyncError.wrongAccount) { try settings.selection(for: other.account) }
+        #expect(try settings.cachedIdentity() == identity)
+        #expect(try settings.selection(for: original.account) == nil)
+        try settings.save(verifiedAccount: original.account, identity: nil, binding: original)
         #expect(try settings.binding(for: original.account) == original)
-        let originalLocation = Data([5])
-        try settings.save(verifiedAccount: second.account, identity: Data([3, 4]), binding: second, location: originalLocation)
-
-        let reopened = DevelopmentPracticeAccountSettings(directory: directory)
-        #expect(try reopened.cachedIdentity() == Data([3, 4]))
-        #expect(try reopened.binding(for: original.account) == original)
-        #expect(try reopened.binding(for: second.account) == second)
-        #expect(try reopened.selection(for: second.account)?.location == originalLocation)
-        try reopened.save(verifiedAccount: original.account, identity: originalToken, binding: original)
-        #expect(try reopened.binding(for: second.account) == second)
-
-        let next = PracticeSyncBinding(account: second.account, practiceID: second.practiceID,
-            generation: .init(number: 2, zone: .init(ownerName: second.account.userRecordName),
-                              baseline: try PracticeSyncBaseline(operations: [])))
-        try reopened.save(verifiedAccount: second.account, identity: Data([3, 4]), binding: next)
-        #expect(try reopened.binding(for: second.account) == next)
-        #expect(try reopened.selection(for: second.account)?.location == originalLocation)
     }
 
     @Test func neverWritesAnotherAccountsBindingUnderTheVerifiedAccount() throws {

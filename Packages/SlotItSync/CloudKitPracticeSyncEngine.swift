@@ -89,6 +89,31 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         if let engine { try await enqueuePending(on: engine) }
     }
 
+    /// Ask CloudKit for deltas only. A quiet database normally returns no
+    /// zone callbacks, so don't run Sync Now's full replay or send path.
+    func checkForRemoteChanges() async {
+        guard let engine, canCheckForRemoteChanges else { return }
+        do {
+            try await requireAccount(on: engine)
+            guard canCheckForRemoteChanges else { return }
+            try await fetchBoundChanges(on: engine)
+        } catch {
+            guard self.engine === engine else { return }
+            report(error, step: "foreground-fetch")
+        }
+    }
+
+    private var canCheckForRemoteChanges: Bool {
+        !closed && !manualSync && fetch == nil && status.canCheckForRemoteChanges
+            && cloudLoss == nil && !requiresCompatibleFetch && replay.canPersistCheckpoint
+    }
+
+    private func fetchBoundChanges(on engine: CKSyncEngine) async throws {
+        let zones = PracticeSyncEngineScope.fetchZones(in: .all, allowed: [controlZone, dataZone])
+        try await engine.fetchChanges(.init(scope: .zoneIDs(zones)))
+        try requireCurrent(engine)
+    }
+
     public func syncNow() async throws {
         guard !manualSync, !closed else { return }
         manualSync = true
@@ -107,10 +132,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             try await requireActiveHead(on: engine)
             show(.syncing)
             let previousFetch = lastFetch
-            let fetchZones = PracticeSyncEngineScope.fetchZones(in: .all, allowed: [controlZone, dataZone])
             step = "fetch-changes"
-            try await engine.fetchChanges(.init(scope: .zoneIDs(fetchZones)))
-            try requireCurrent(engine)
+            try await fetchBoundChanges(on: engine)
             guard replay.canPersistCheckpoint else { return }
             step = "fetch-tail"
             if lastFetch == previousFetch { try await applyVerifiedTail(on: engine) }
@@ -122,13 +145,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
             step = "send-changes"
             try await engine.sendChanges(.init(scope: .zoneIDs([sendZone])))
             try requireCurrent(engine)
-            guard replay.canSend else { return }
             step = "verify-receipts"
-            try await reconcilePendingReceipts(on: engine)
-            switch status {
-            case .syncing, .pending: try await showPendingOrCaughtUp(on: engine)
-            default: break
-            }
+            try await finishSend(on: engine)
         } catch {
             report(error, step: step)
             throw error
@@ -288,7 +306,8 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
                 try await acceptSendResults(result, on: syncEngine)
             case .didSendChanges:
                 submitted.removeAll()
-                if status == .syncing { try await showPendingOrCaughtUp(on: syncEngine) }
+                // A manual command also covers sends with no delegate callbacks.
+                if !manualSync { try await finishSend(on: syncEngine) }
             case .willFetchRecordZoneChanges, .sentDatabaseChanges:
                 break
             @unknown default:
@@ -425,6 +444,21 @@ public actor CloudKitPracticeSyncEngine: CKSyncEngineDelegate {
         hasOperationCollision = true
         show(.operationCollision)
         return false
+    }
+
+    private func finishSend(on engine: CKSyncEngine) async throws {
+        // CloudKit can resume a send on its own after a disconnect. Check
+        // outstanding immutable records even if a save callback was lost.
+        guard replay.canSend, !requiresCompatibleFetch, cloudLoss == nil else { return }
+        switch status {
+        case .syncing, .pending: break
+        default: return
+        }
+        try await reconcilePendingReceipts(on: engine)
+        switch status {
+        case .syncing, .pending: try await showPendingOrCaughtUp(on: engine)
+        default: break
+        }
     }
 
     private func reconcilePendingReceipts(on engine: CKSyncEngine) async throws {

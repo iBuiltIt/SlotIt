@@ -86,4 +86,10 @@ Track pending chapters, wording, and pictures here. For a picture, record
 the edition, chapter, image filename, and state it should show. Remove the
 entry after the revised material is in the generated edition.
 
-No open Help work.
+- In iPhone **Set up SlotIt** and **Your first week with SlotIt**, ask
+  readers to check the Apple Account before opening SlotIt for the first
+  time. The iPhone remembers the first account it verifies even if setup
+  stops before **Set Up SlotIt**.
+- In iPhone **Set up SlotIt**, explain under **Sync with iCloud** that
+  keeping the practice open lets SlotIt check for missed changes.
+  Keep **Sync Now** as the immediate option. Avoid promising a delivery time.

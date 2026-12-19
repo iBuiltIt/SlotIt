@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-17.
+Updated 2026-12-18.
 
 ## Current focus
 
@@ -14,26 +14,55 @@ Updated 2026-12-17.
   Use the same account on both devices. Setup and recovery require an
   online connection. A verified practice should reopen offline. Sign-out
   or an account change must preserve the practice and lock access until
-  the original account returns. Mac rejects a different account. The
-  [iPhone sign-in path](../Apps/SlotItDevelopment/DevelopmentSyncHost.swift)
-  still selects a workspace by account and can offer setup for another
-  account. Enforcing the new restriction there remains open.
+  the original account returns. The [iPhone sign-in path](../Apps/SlotItDevelopment/DevelopmentSyncHost.swift)
+  now checks the saved owner before offering setup or opening a copy.
+  The first verified account is retained even if setup is interrupted.
+  A single build 6 selection keeps its location without a Drive token.
+  Multiple saved account selections block opening and setup. A temporary
+  signed iPhone 13 check rejected a simulated different owner, cleared
+  the session and opened the original practice in its own settings.
+  All ten focused settings and identity tests passed. Actual sign-out
+  and switching Apple Accounts still need separate owner approval.
+- The owner approved fixing Mac reconnection and investigating delayed
+  iPhone delivery before TestFlight. Do not upload a build yet.
+  Before the reconnection changes, the full Swift suite passed,
+  as did the separate 576-visit check and both peer
+  acceptance batches (107 compatible and 176 conflict tests).
+  Use fake records and development iCloud for device checks.
 - Both apps allow **Sync Now** after an offline launch and retry while
   active. If iCloud Drive supplies no identity token, open online once
   with the updated build to save the verified account. Offline reopening
   then requires CloudKit to return the same user ID.
-- The signed Mac reproduced the missing token. Temporary signed checks
-  on Mac and iPhone 13 each booked a different fake visit and recorded
-  attendance with sync transport simulated offline. Each reopened two
-  pending changes and synced automatically when the simulation ended.
-  A fresh download and iPhone showed the Mac visit with three of four
-  sessions left. Mac History showed the second visit only after iPhone
-  reconnected. After retries each visit had one charge and both devices
-  showed two sessions left. Both normal signed builds launched. Mac
-  **Sync Now** stayed available offline. All 16 focused tests passed,
-  including identity mismatches and lost acknowledgements.
-  The simulation left the separate CloudKit identity lookup available.
-  Repeat on both devices with actual network loss before relying on it.
+- Signed iPhone 13 and Mac checks each reopened a fake booking and
+  attendance offline with two pending changes. Both sent the edits
+  automatically after reconnecting.
+- The Mac now locks on account notifications and separately reverifies
+  an interrupted practice. Both apps verify outstanding receipts after
+  automatic sends and retry sendable changes while active. Signed Mac checks
+  recovered after two successive account notifications, stayed locked
+  while proof was unavailable and recovered a withheld receipt.
+- The signed Mac stayed open through a measured 138 seconds with no
+  IPv4 or IPv6 route. It remained editable and saved a fake booking
+  and charge while the iPhone 13 still showed the original balance.
+  With SlotIt Test in the background after reconnection, the Mac
+  reached zero pending within 28 seconds. Before the iPhone fallback,
+  the open iPhone received the same booking ID about 9 minutes
+  10 seconds after reconnection.
+  Both showed one of two sessions left and zero pending without
+  **Sync Now**, reactivation or relaunch. This disconnect did not
+  trigger another account lock.
+- An open, verified iPhone practice now checks its two zones for missed
+  changes about once a minute while idle. CloudKit still schedules
+  automatic delivery. The earlier trace could not distinguish a delayed
+  notification from a delayed fetch. On the signed iPhone 13 with
+  automatic scheduling temporarily disabled, the fallback applied a
+  matching Mac booking 55 seconds after the Mac cleared its outbox.
+  With scheduling enabled, two bookings arrived 13 and 3 seconds after
+  the Mac saves. An empty check left the last verified fetch time and
+  calendar revision unchanged. All 38 focused tests and both unsigned
+  customer Release builds passed, including Apple silicon and Intel on
+  Mac. The interval is a working default. Delivery timing still needs
+  release checks.
 - **Save Pricing** queues changes automatically. The signed Mac saved a
   $84.25 rate in a disposable development iCloud workspace. After automatic
   sync, a fresh Mac copy downloaded that rate and **Sync Now** completed.
@@ -145,8 +174,11 @@ Updated 2026-12-17.
   differing device and practice zones. Mac also saved a replacement time.
   All 45 focused shared tests passed, including replay, conflict holds
   and backup restore. Matching SlotIt Test builds launched on Mac and
-  iPhone 13 for the owner's walkthrough. Older builds cannot read
-  `skipMissingTime`. Its iCloud delivery still needs a signed check.
+  iPhone 13 for the owner's walkthrough. Update both devices before
+  skipping a missing clock time. In development iCloud a signed Mac
+  built from the build 6 sources reported an unreadable change for the
+  iPhone’s `skipMissingTime`. Updating the Mac recovered the skip and
+  matched both IDs and all four credits without resetting the practice.
 - iPhone Day offers **Book This Visit** and **Lock Time** in the **…**
   menu for eligible unbooked repeats. Two simulator tests checked both
   actions on the second solo and group visits, Undo, Redo and the next
@@ -174,19 +206,14 @@ Updated 2026-12-17.
   setup controls. Temporary iPhone checks called the screen’s actions
   directly. Check the iPhone confirmation UI and repeat after prior-zone
   retirement on signed hardware. All 63 focused tests passed.
-- A connected iPhone can start **Restore on All Devices** from **Settings
-  → Backup & Restore**. A temporary signed check called the restore code on
-  iPhone 13 in a disposable development iCloud workspace. It rejected a
-  damaged file and changed pending work. After interruption in Staging,
-  cancelling kept both clients. Continuing a second interrupted restore
-  opened the backup's one client and one booking. A new client survived
-  relaunch with no pending edits. All 55 focused checks passed, including
-  changed bindings and preservation of an unsent move and draft. The
-  simulator exported and reopened a file, verified that discard was off
-  and reached confirmation. Automation couldn’t find a separate **Cancel**
-  button in the popover. The signed UI runner timed out before launch.
-  Check dismissal and the full Files flow on the iPhone 13, which has
-  the normal updated SlotIt Test build.
+- On signed iPhone 13, **Settings → Backup & Restore** verified a
+  backup saved in **On My iPhone** after cancelling and retrying the
+  export. The preview opened with discard off. Cancelling confirmation
+  kept the preview. **Restore on All Devices** then completed. Relaunch
+  showed the original booking ID and no pending changes. A separate
+  signed check rejected a damaged file and restored after a later client
+  synced. Interrupted Staging and changed pending work have also been
+  checked in disposable development iCloud workspaces.
 - Mac Day loads notes for the whole day. In the local verification build,
   clearing the client filter and switching clients in both directions
   showed the correct current and previous notes. **Edit Note…** opened
@@ -401,10 +428,9 @@ Updated 2026-12-17.
   scroll position in iPhone History. On iPhone 13 some longer time ranges
   still wrap when the balance is shown. Shared checks covered recovery after
   clearing drop-in attendance and review for competing outcomes.
-- Both [Help editions](help.md) are current through the iCloud setup,
-  recovery, pricing, attendance and payment changes. Both offline bundles
-  generated successfully. The pictures use staged examples with fake
-  records. The next app builds will bundle this revision.
+- Both local Release builds include the updated offline Help. The
+  [Help backlog](help.md#open-help-work) covers the first iPhone
+  account check.
 
 ## Approved work
 
@@ -454,7 +480,7 @@ Updated 2026-12-17.
   cancellation and interrupted erase recovery. Earlier signed workflows
   include profile field review, competing bookings, a transfer spent
   on the peer, and a new edit after restore. **Sync Now** worked on Mac.
-  Passive delivery timing still needs a dedicated check.
+  Repeat passive delivery timing in both directions on release builds.
 - **Track payments** and early attendance have app and shared checks.
   Verify delivery on the matching signed installs before relying on them.
 - The local Mac walkthrough, iPhone simulator, and shared tests cover

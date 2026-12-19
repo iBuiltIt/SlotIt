@@ -31,6 +31,11 @@
 - Report local save, CloudKit acknowledgement, successful fetch, and open
   conflicts separately. Acknowledgement says iCloud accepted the edit.
   A receiving device still needs to fetch and apply it.
+- Keep CloudKit's scheduled delivery enabled. While a verified practice
+  is open on the active iPhone, periodically check for missed changes
+  in its control and data zones. Skip busy, offline, pending, recovery
+  and blocked sessions. An empty check must not replay the practice,
+  send changes or advance the verified data-zone fetch time.
 
 ## Replay and conflict rules
 
@@ -122,7 +127,10 @@ may fall back to CloudKit's current user ID matching the previously
 verified account. A saved account alone cannot unlock the practice.
 Keep edits local until account and generation verification succeeds.
 Retry while the app is active and allow **Sync Now** after an offline
-launch. See [status](status.md) for device evidence.
+launch. Follow up on sendable changes left after reconnection, including
+attendance released by a booking acknowledgement. Verify missing receipts
+against iCloud before clearing local work. See [status](status.md) for
+device evidence.
 
 On sign-out or account mismatch, stop sync and lock access. Preserve the
 original binding, local copy, pending work and drafts. Do not create or

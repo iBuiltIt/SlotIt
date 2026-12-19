@@ -35,7 +35,7 @@ struct MacDevelopmentTrial: View {
     @State private var selectedProfile: Client?
     @State private var selectedBooking: PracticeSyncIssues.Visit?
     @State private var noteComparison: SessionNoteComparisonRequest?
-    @State private var reverifiedThisActivation = false
+    @State private var needsAccountRecheck = false
     @State private var pendingActivationSync: PracticeSyncBinding?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openSettings) private var openSettings
@@ -73,17 +73,21 @@ struct MacDevelopmentTrial: View {
 
     var body: some View {
         workspaceWithSyncObservers
-        .task(id: scenePhase == .active ? sync.offlineBinding : nil) {
-            if scenePhase == .active { await sync.retryWhileOffline() }
+        .task(id: scenePhase == .active ? sync.retryBinding : nil) {
+            if scenePhase == .active { await sync.retryWhileNeeded() }
         }
         .onChange(of: sync.access?.account) {
             if sync.access == nil {
+                // Losing a verified workspace needs its own account check,
+                // even when activation already triggered one at launch.
+                if openedWorkspace != nil { needsAccountRecheck = true }
                 forgetWorkspace()
-                if scenePhase == .active { checkCloudOnActivation() }
             }
         }
+        .task(id: scenePhase == .active && needsAccountRecheck) {
+            if scenePhase == .active && needsAccountRecheck { await recheckInterruptedAccount() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            reverifiedThisActivation = false
             checkCloudOnActivation()
         }
         .onChange(of: sync.cachedBinding) { clearSyncReviews() }
@@ -494,14 +498,35 @@ struct MacDevelopmentTrial: View {
     private func checkCloudOnActivation() {
         guard !resetFailed, confirmingStartOver == nil, !showingReplacementBackup else { return }
         if sync.access == nil {
-            guard initialized, !reverifiedThisActivation else { return }
-            reverifiedThisActivation = true
+            guard initialized, !choosing, !needsAccountRecheck else { return }
             Task { await verify() }
         } else if let binding = sync.cachedBinding {
             pendingActivationSync = binding
             syncAfterActivationIfReady()
         } else if initialized, !opensLocalWorkspace, practice == nil {
             Task { await verify() }
+        }
+    }
+
+    private func recheckInterruptedAccount() async {
+        var delay = 5
+        while !Task.isCancelled, needsAccountRecheck {
+            if choosing || sync.session.isBusy {
+                do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                continue
+            }
+            if sync.access == nil {
+                // Losing focus can cancel this view task. Finish the account
+                // check and store reopening together once they have started.
+                await Task { await verify() }.value
+            }
+            guard !Task.isCancelled else { return }
+            guard sync.access == nil, sync.session.status == .offline else {
+                needsAccountRecheck = false
+                return
+            }
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            delay = min(delay * 2, 60)
         }
     }
 

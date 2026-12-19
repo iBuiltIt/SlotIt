@@ -113,8 +113,16 @@ struct PhoneDevelopmentTrial: View {
             await open()
         }
 
-        .task(id: scenePhase == .active && foregroundRequest == nil ? sync.offlineBinding : nil) {
-            if scenePhase == .active, foregroundRequest == nil { await sync.retryWhileOffline() }
+        .task(id: scenePhase == .active && foregroundRequest == nil ? sync.retryBinding : nil) {
+            if scenePhase == .active, foregroundRequest == nil { await sync.retryWhileNeeded() }
+        }
+        .task(id: foregroundFetchBinding) {
+            guard let binding = foregroundFetchBinding else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60), tolerance: .seconds(3)) } catch { return }
+                guard !Task.isCancelled, foregroundFetchBinding == binding else { return }
+                await sync.session.checkForRemoteChanges(for: binding)
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { resumeForeground() }
@@ -196,6 +204,12 @@ struct PhoneDevelopmentTrial: View {
             && !sampleNeedsRetry && !sync.editsPaused
     }
 
+    private var foregroundFetchBinding: PracticeSyncBinding? {
+        guard canEditWorkspace, practice != nil, sync.access?.canSync == true,
+              sync.cachedBinding == sync.session.binding else { return nil }
+        return sync.cachedBinding
+    }
+
     private var replacementBinding: PracticeSyncBinding? {
         guard usesSharedSetup, scenePhase == .active, foregroundRequest == nil, !loading,
               !sync.session.isBusy, sync.access?.canSync == true, sync.session.replacementRequired == nil,
@@ -247,6 +261,7 @@ struct PhoneDevelopmentTrial: View {
         transaction.disablesAnimations = true
         withTransaction(transaction) {
             practice = nil
+            canCreatePractice = false
             localSample = nil
             recovery = nil
             replacementReview = nil

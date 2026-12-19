@@ -411,6 +411,17 @@ public final class DevelopmentPracticeSyncSession {
         return (executor, observer, journal)
     }
 
+    /// The caller owns the foreground lifetime. Recheck the session after
+    /// the wait so an old timer cannot fetch into a replacement practice.
+    public func checkForRemoteChanges(for expected: PracticeSyncBinding) async {
+        guard binding == expected, !isBusy, !editsPaused, replacementRequired == nil,
+              status.canCheckForRemoteChanges, let access, access.canSync,
+              let engine, (try? verify(access)) != nil else { return }
+        isBusy = true
+        defer { isBusy = false }
+        await engine.checkForRemoteChanges()
+    }
+
     /// Use on foreground activation and for the explicit Sync Now action.
     public func syncNow() async throws {
         try beginCommand()

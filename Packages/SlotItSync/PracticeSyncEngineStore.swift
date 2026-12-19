@@ -28,6 +28,24 @@ public enum PracticeSyncEngineStatus: Equatable, Sendable {
     case updateRequired, unreadableChange
     case operationCollision
     case failed(code: Int?)
+
+    /// An open, quiet copy can miss a scheduled fetch even with an empty outbox.
+    var canCheckForRemoteChanges: Bool {
+        switch self {
+        case .idle, .caughtUp: true
+        default: false
+        }
+    }
+
+    /// Give CloudKit time to send normally before following up on a
+    /// dispatchable outbox. Held edits alone don't produce a pending status.
+    public var automaticRetryDelay: Duration? {
+        switch self {
+        case .offline: .seconds(5)
+        case .pending(let count) where count > 0: .seconds(15)
+        default: nil
+        }
+    }
 }
 
 public enum PracticeSyncEngineEvent: Equatable, Sendable {

@@ -414,15 +414,22 @@ final class DevelopmentSyncHost {
         #if os(iOS)
         let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
         let verified = try await session.resolveAccount(cachedIdentity: settings.cachedIdentity())
-        let selection = try settings.selection(for: verified.account)
-        guard verified.canSync || selection != nil else {
+        do {
+            let selection = try settings.selection(for: verified.account)
+            guard verified.canSync || selection != nil else {
+                throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired
+            }
+            try settings.save(verifiedAccount: verified.account, identity: verified.cachedIdentity,
+                              binding: selection?.binding, location: selection?.location)
+            cachedBinding = selection?.binding
+            cachedLocation = selection?.location
+        } catch {
+            access = nil
+            cachedBinding = nil
+            cachedLocation = nil
             await session.stop()
-            throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired
+            throw error
         }
-        try settings.save(verifiedAccount: verified.account, identity: verified.cachedIdentity,
-                          binding: selection?.binding, location: selection?.location)
-        cachedBinding = selection?.binding
-        cachedLocation = selection?.location
         #else
         let settings = try loadSettings()
         if Self.deployment.environment == .development, ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
@@ -464,26 +471,33 @@ final class DevelopmentSyncHost {
         access != nil && cachedBinding != nil && cachedBinding == session.binding && !session.isBusy
     }
 
-    var offlineBinding: PracticeSyncBinding? {
-        guard access != nil, session.status == .offline, cachedBinding == session.binding else { return nil }
+    var retryBinding: PracticeSyncBinding? {
+        guard access != nil, cachedBinding == session.binding, !session.editsPaused,
+              session.replacementRequired == nil,
+              session.status == .syncing || session.status.automaticRetryDelay != nil else { return nil }
         return cachedBinding
     }
 
-    /// The engine isn't running after an offline launch. Retry only while
-    /// this same copy is visible, backing off if iCloud remains unavailable.
-    func retryWhileOffline() async {
-        guard let binding = offlineBinding else { return }
-        var delay = 5
-        while !Task.isCancelled, offlineBinding == binding {
-            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            guard !Task.isCancelled, offlineBinding == binding else { return }
-            guard canRetrySync else { continue }
-            // The view task ends as soon as status changes to syncing.
-            // Let the in-flight command finish under the session's own checks.
+    /// A booking receipt can release a second change after CloudKit has
+    /// finished its send. Keep the backoff across intermediate syncing events.
+    func retryWhileNeeded() async {
+        guard let binding = retryBinding else { return }
+        var backoff = Duration.zero
+        var previous: PracticeSyncEngineStatus?
+        while !Task.isCancelled, retryBinding == binding {
+            let waiting = session.status
+            if waiting != .syncing, waiting != previous { backoff = .zero }
+            let delay = max(backoff, waiting.automaticRetryDelay ?? .seconds(5))
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, retryBinding == binding else { return }
+            guard waiting.automaticRetryDelay != nil, session.status == waiting, canRetrySync else { continue }
+            // Let an in-flight command finish under the session's own checks
+            // even if the view task ends as soon as the outbox clears.
             await Task {
-                if offlineBinding == binding, canRetrySync { await syncNow() }
+                if retryBinding == binding, session.status == waiting, canRetrySync { await syncNow() }
             }.value
-            delay = min(delay * 2, 60)
+            previous = waiting
+            backoff = min(delay * 2, .seconds(60))
         }
     }
 

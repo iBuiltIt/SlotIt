@@ -1,9 +1,8 @@
-import CryptoKit
 import Foundation
 import SlotItStore
 
-/// Stores the iPhone trial's selected copy per verified account. The common
-/// file retains only the device identity cache used for offline verification.
+/// One verified owner and one selected copy per iPhone installation.
+/// The offline identity is evidence for reopening, never permission to change owners.
 public struct DevelopmentPracticeAccountSettings {
     public struct Selection: Codable {
         public let binding: PracticeSyncBinding
@@ -15,9 +14,11 @@ public struct DevelopmentPracticeAccountSettings {
         }
     }
 
-    private struct LegacySelection: Codable {
+    private struct Settings: Codable {
+        var owner: PracticeSyncAccount?
         var identity: Data?
         var binding: PracticeSyncBinding?
+        var location: Data?
     }
 
     private let directory: URL
@@ -28,7 +29,7 @@ public struct DevelopmentPracticeAccountSettings {
     }
 
     public func cachedIdentity() throws -> Data? {
-        try legacySelection().identity
+        try read(Settings.self, from: settingsURL)?.identity
     }
 
     public func binding(for verifiedAccount: PracticeSyncAccount) throws -> PracticeSyncBinding? {
@@ -36,46 +37,58 @@ public struct DevelopmentPracticeAccountSettings {
     }
 
     public func selection(for verifiedAccount: PracticeSyncAccount) throws -> Selection? {
-        if let saved = try storedSelection(for: verifiedAccount) { return saved }
-        let legacy = try legacySelection().binding
-        guard let legacy, legacy.account == verifiedAccount else { return nil }
-        return Selection(binding: legacy)
+        let saved = try checkedSettings(for: verifiedAccount)
+        guard let binding = saved.binding else { return nil }
+        return Selection(binding: binding, location: saved.location)
     }
 
-    /// Preserve any old selection before updating the common identity cache.
-    /// Interruption between the writes leaves both accounts' choices recoverable.
     public func save(verifiedAccount: PracticeSyncAccount, identity: Data?, binding: PracticeSyncBinding?, location: Data? = nil) throws {
         guard binding == nil || binding?.account == verifiedAccount else { throw PracticeSyncError.wrongAccount }
-        let previous = try legacySelection()
-        if let old = previous.binding, try storedSelection(for: old.account) == nil {
-            try write(Selection(binding: old), to: accountURL(for: old.account))
-        }
+        var saved = try checkedSettings(for: verifiedAccount)
+        saved.owner = verifiedAccount
+        saved.identity = identity
         if let binding {
-            let saved = try storedSelection(for: verifiedAccount)
-            let retained = saved?.binding.practiceID == binding.practiceID ? saved?.location : nil
-            try write(Selection(binding: binding, location: location ?? retained), to: accountURL(for: verifiedAccount))
+            let retained = saved.binding?.practiceID == binding.practiceID ? saved.location : nil
+            saved.binding = binding
+            saved.location = location ?? retained
         }
-        try write(LegacySelection(identity: identity, binding: nil), to: identityURL)
+        try write(saved, to: settingsURL)
     }
 
-    private var identityURL: URL { directory.appending(path: "SyncSettings.json", directoryHint: .notDirectory) }
+    private var settingsURL: URL { directory.appending(path: "SyncSettings.json", directoryHint: .notDirectory) }
 
-    private func accountURL(for account: PracticeSyncAccount) throws -> URL {
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = .sortedKeys
-        let key = try SHA256.hash(data: encoder.encode(account)).map { String(format: "%02x", $0) }.joined()
-        return directory.appending(path: "Accounts", directoryHint: .isDirectory)
-            .appending(path: key + ".json", directoryHint: .notDirectory)
+    private func checkedSettings(for account: PracticeSyncAccount) throws -> Settings {
+        var saved = try read(Settings.self, from: settingsURL) ?? Settings()
+        if let owner = saved.owner {
+            guard owner == account else { throw PracticeSyncError.wrongAccount }
+        } else {
+            // Build 6 kept the binding separately, even when Drive supplied no token.
+            // Never let the account currently signed in choose among multiple copies.
+            if let previous = try previousSelection() {
+                guard saved.binding == nil || saved.binding?.account == previous.binding.account else {
+                    throw PracticeSyncError.wrongAccount
+                }
+                saved.binding = previous.binding
+                saved.location = previous.location
+            } else if saved.binding == nil, let identity = saved.identity {
+                let cached = try JSONDecoder().decode(DevelopmentPracticeSyncIdentity.self, from: identity)
+                guard cached.account == account else { throw PracticeSyncError.wrongAccount }
+            }
+        }
+        if let binding = saved.binding, binding.account != account { throw PracticeSyncError.wrongAccount }
+        return saved
     }
 
-    private func legacySelection() throws -> LegacySelection {
-        try read(LegacySelection.self, from: identityURL) ?? LegacySelection()
-    }
-
-    private func storedSelection(for account: PracticeSyncAccount) throws -> Selection? {
-        guard let selection = try read(Selection.self, from: accountURL(for: account)) else { return nil }
-        guard selection.binding.account == account else { throw PracticeSyncError.wrongAccount }
-        return selection
+    private func previousSelection() throws -> Selection? {
+        let accounts = directory.appending(path: "Accounts", directoryHint: .isDirectory)
+        let urls: [URL]
+        do {
+            urls = try files.contentsOfDirectory(at: accounts, includingPropertiesForKeys: nil)
+                .filter { $0.pathExtension == "json" }
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
+        guard let url = urls.first else { return nil }
+        guard urls.count == 1 else { throw PracticeSyncError.wrongAccount }
+        return try JSONDecoder().decode(Selection.self, from: Data(contentsOf: url))
     }
 
     private func read<Value: Decodable>(_ type: Value.Type, from url: URL) throws -> Value? {

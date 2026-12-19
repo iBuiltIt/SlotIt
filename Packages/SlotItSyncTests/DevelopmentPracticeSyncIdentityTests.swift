@@ -89,13 +89,19 @@ struct DevelopmentPracticeSyncIdentityTests {
         #expect(try reopened.syncInitializationStore.initializationState(for: binding.account).acceptedBinding == binding)
         #expect(try reopened.attendanceReview(appointmentID: visitID).headIDs == [chargeID])
         #expect(try await fixture.pending(sender) == pending)
+        #expect(try reopened.localPracticeSyncPendingCount(for: binding) == 2)
         #expect(try await fixture.upload(sender, acknowledge: false) == pending)
         #expect(try await fixture.upload(sender) == pending)
         let charge = try await fixture.upload(sender, acknowledge: false)
         #expect(charge.map(\.operation.id) == [chargeID])
+        // Receiving the charge on the peer cannot clear the sender's outbox.
+        try await fixture.fetch((pending + charge).map(\.operation.id), on: fixture.first)
+        #expect(try fixture.first.store.attendanceReview(appointmentID: visitID).headIDs == [chargeID])
+        #expect(try reopened.localPracticeSyncPendingCount(for: binding) == 1)
         #expect(try await fixture.upload(sender) == charge)
         #expect(try await fixture.pending(sender).isEmpty)
-        for _ in 0..<2 { try await fixture.fetch((pending + charge).map(\.operation.id), on: fixture.first) }
+        #expect(try reopened.localPracticeSyncPendingCount(for: binding) == 0)
+        try await fixture.fetch((pending + charge).map(\.operation.id), on: fixture.first)
         for copy in [reopened, fixture.first.store] {
             #expect(try copy.bookingStates().map(\.id) == [visitID])
             #expect(try copy.attendanceReview(appointmentID: visitID).headIDs == [chargeID])
