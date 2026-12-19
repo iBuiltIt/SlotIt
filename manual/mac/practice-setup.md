@@ -2,9 +2,9 @@
 
 ## Open your practice on Mac
 
-You’ll need an internet connection and iCloud to set up or recover your practice, even on one device. Use one Apple Account for SlotIt on this Mac. If you already use SlotIt on iPhone, sign in with the same account and choose **Sync Existing SlotIt Data** when offered.
+Before you open SlotIt for the first time, check which Apple Account you’re using for iCloud on this Mac. If you already use SlotIt on iPhone, use the same account. SlotIt remembers the first account it verifies, even if you quit before choosing **Set Up SlotIt**.
 
-To start your first calendar, choose **Set Up SlotIt**. If you expected to see appointments, check that you’re signed in with your original Apple Account before starting a new calendar.
+Go online to set up or recover your practice. Choose **Sync Existing SlotIt Data** to open your practice from iCloud. To start your first calendar, choose **Set Up SlotIt**. If you expected to see appointments, [check your Apple Account](#sync-with-icloud) before starting a new calendar.
 
 If you see **Recover Your SlotIt Data**, [check what happened on the other device](backup.md#restore-when-slotit-has-no-saved-work) before deciding which copy to open.
 
@@ -58,7 +58,7 @@ If you change your mind before saving, choose **Revert Changes** to bring back y
 
 After the first online check, you can reopen your practice and save changes offline while SlotIt can confirm your Apple Account.
 
-If you’ve signed out or switched accounts, sign back in with the Apple Account you used to set up SlotIt. If SlotIt can’t confirm the account, reconnect to the internet and choose **Verify iCloud Account** when it appears.
+If you’ve signed out or switched accounts, sign back in to iCloud with the Apple Account you first used with SlotIt on this Mac. If SlotIt can’t confirm the account, reconnect to the internet and choose **Verify iCloud Account** when it appears.
 
 Check **Settings → iCloud** for changes waiting to sync. SlotIt retries while the app is active. To try right away, choose **Sync Now**.
 

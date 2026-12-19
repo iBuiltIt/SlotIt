@@ -76,10 +76,11 @@ import Testing
         }
     }
 
-    @Test func legacyBindingRejectsAnotherAccountBeforeUpdatingTheCache() throws {
+    @Test func buildSixMacKeepsItsPracticeLocationWhenRecordingTheOwner() throws {
         struct Legacy: Encodable {
             let identity: Data
             let binding: PracticeSyncBinding
+            let location: Data
         }
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -87,14 +88,41 @@ import Testing
         let original = try makeBinding(owner: "First Example")
         let second = try makeBinding(owner: "Second Example")
         let settings = DevelopmentPracticeAccountSettings(directory: directory)
-        let bytes = try JSONEncoder().encode(Legacy(identity: Data([1]), binding: original))
+        let location = Data(#"{"adopted":{"_0":"example-zone"}}"#.utf8)
+        let bytes = try JSONEncoder().encode(Legacy(identity: Data([1]), binding: original, location: location))
         let file = directory.appending(path: "SyncSettings.json")
         try bytes.write(to: file)
         #expect(throws: PracticeSyncError.wrongAccount) {
             try settings.save(verifiedAccount: second.account, identity: nil, binding: nil)
         }
         #expect(try Data(contentsOf: file) == bytes)
-        #expect(try settings.binding(for: original.account) == original)
+        let selection = try #require(try settings.selection(for: original.account))
+        #expect(selection.binding == original)
+        #expect(selection.location == location)
+        try settings.save(verifiedAccount: original.account, identity: nil, binding: original)
+        let reopened = DevelopmentPracticeAccountSettings(directory: directory)
+        #expect(try reopened.selection(for: original.account)?.location == location)
+        #expect(throws: PracticeSyncError.wrongAccount) { try reopened.selection(for: second.account) }
+    }
+
+    @Test func interruptedSetupWithoutAnIdentityOrPracticeKeepsItsOwnerAcrossRelaunch() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let original = try makeBinding(owner: "First Example")
+        let other = try makeBinding(owner: "Second Example")
+        try DevelopmentPracticeAccountSettings(directory: directory)
+            .save(verifiedAccount: original.account, identity: nil, binding: nil)
+        let file = directory.appending(path: "SyncSettings.json")
+        let before = try Data(contentsOf: file)
+        let reopened = DevelopmentPracticeAccountSettings(directory: directory)
+        #expect(throws: PracticeSyncError.wrongAccount) { try reopened.selection(for: other.account) }
+        #expect(throws: PracticeSyncError.wrongAccount) {
+            try reopened.save(verifiedAccount: other.account, identity: nil, binding: nil)
+        }
+        #expect(try Data(contentsOf: file) == before)
+        #expect(try reopened.selection(for: original.account) == nil)
+        try reopened.save(verifiedAccount: original.account, identity: nil, binding: original)
+        #expect(try DevelopmentPracticeAccountSettings(directory: directory).binding(for: original.account) == original)
     }
 
     @Test func interruptedSetupWithOnlyAnOlderIdentityRequiresThatAccount() throws {

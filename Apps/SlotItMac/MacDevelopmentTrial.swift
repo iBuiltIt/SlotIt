@@ -492,6 +492,7 @@ struct MacDevelopmentTrial: View {
         clearSyncReviews()
         opensLocalWorkspace = false
         cloudChoice = nil
+        canCreatePractice = false
         recovery = nil
     }
 

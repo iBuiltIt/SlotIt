@@ -111,10 +111,14 @@
 ## Account isolation and offline work
 
 SlotIt uses one Apple Account per device and one practice per account.
-Initial setup requires online iCloud verification. Recovery requires
-the same check on the original account. Either device can create the practice. Check for an
-existing practice or interrupted replacement first. If verification fails,
-keep setup pending. Never create an independent local practice as a fallback.
+Initial setup requires online iCloud verification. On both devices, save
+the first verified Apple Account before offering setup or opening a practice.
+If setup stops before a practice is selected, require that same account
+to continue after relaunch. Recovery also requires online verification
+of the original account. Either device can create the practice. Check for
+an existing practice or interrupted replacement first. If verification or
+saving the owner fails, keep setup pending. Never create an independent
+local practice as a fallback.
 If a local copy and the iCloud practice have different identities, preserve
 both. Never merge or replace them automatically.
 

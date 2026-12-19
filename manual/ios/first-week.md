@@ -8,7 +8,9 @@ SlotIt also helps you keep track of prepaid sessions. Say Sam buys five one-hour
 
 Before leaving, Sam asks, “How many do I have left?” **Available Sessions** on Sam’s card shows four. And when Sam asks, “Are we back to three next week?” you can look at next Wednesday together.
 
-Go online and sign in to iCloud to set up or recover your practice, even if you only use your iPhone. Use one Apple Account for SlotIt and the same account on both devices. If you sign out, [sign back in with your original account](practice-setup.md#sync-with-icloud) to reopen your practice.
+Before you first open SlotIt, check that you’re signed in to iCloud with the Apple Account you want to use on this iPhone. Use the same account on your Mac. SlotIt remembers the first account it verifies, even if you stop partway through setup.
+
+Go online to set up or recover your practice. If you sign out, [sign back in with your original account](practice-setup.md#sync-with-icloud) to reopen it.
 
 Use **Menu** at the upper left to switch between Calendar, Clients, Overview and Settings. To return to the screen you came from, tap the **Back** arrow in the lower-left corner when it’s available. To read Help again later, open **Menu → Settings → Help**.
 

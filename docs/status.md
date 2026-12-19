@@ -14,20 +14,21 @@ Updated 2026-12-18.
   Use the same account on both devices. Setup and recovery require an
   online connection. A verified practice should reopen offline. Sign-out
   or an account change must preserve the practice and lock access until
-  the original account returns. The [iPhone sign-in path](../Apps/SlotItDevelopment/DevelopmentSyncHost.swift)
-  now checks the saved owner before offering setup or opening a copy.
-  The first verified account is retained even if setup is interrupted.
+  the original account returns. The [shared sign-in path](../Apps/SlotItDevelopment/DevelopmentSyncHost.swift)
+  saves the first verified account before offering setup on either device.
   A single build 6 selection keeps its location without a Drive token.
-  Multiple saved account selections block opening and setup. A temporary
-  signed iPhone 13 check rejected a simulated different owner, cleared
-  the session and opened the original practice in its own settings.
-  All ten focused settings and identity tests passed. Actual sign-out
-  and switching Apple Accounts still need separate owner approval.
-- The owner approved fixing Mac reconnection and investigating delayed
-  iPhone delivery before TestFlight. Do not upload a build yet.
-  Before the reconnection changes, the full Swift suite passed,
-  as did the separate 576-visit check and both peer
-  acceptance batches (107 compatible and 176 conflict tests).
+  Multiple saved iPhone account selections block opening and setup.
+  Signed development checks on Mac and iPhone 13 rejected a simulated
+  different owner. On Mac, the mismatch blocked setup even on retry.
+  The original account resumed interrupted setup, synced and reopened
+  the practice after relaunch.
+  All 18 focused settings, identity and connectivity tests passed.
+  Actual sign-out and switching Apple Accounts still need separate
+  owner approval.
+- The full Swift suite passed after the reconnection and iPhone account
+  changes, before the Mac account fix.
+  The separate 576-visit check and both peer acceptance batches
+  (107 compatible and 176 conflict tests) passed before reconnection work.
   Use fake records and development iCloud for device checks.
 - Both apps allow **Sync Now** after an offline launch and retry while
   active. If iCloud Drive supplies no identity token, open online once
@@ -428,9 +429,10 @@ Updated 2026-12-18.
   scroll position in iPhone History. On iPhone 13 some longer time ranges
   still wrap when the balance is shown. Shared checks covered recovery after
   clearing drop-in attendance and review for competing outcomes.
-- Both local Release builds include the updated offline Help. The
-  [Help backlog](help.md#open-help-work) covers the first iPhone
-  account check.
+- Both unsigned Release builds passed after the Mac account fix,
+  including Apple silicon and Intel on Mac. Their bundled Help matches
+  the generated editions. Both explain the first Apple Account check.
+  iPhone Help also covers missed changes while the practice is open.
 
 ## Approved work
 
@@ -442,14 +444,15 @@ Updated 2026-12-18.
 - The Mac meets the owner's daily-use needs. Continue approved iPhone
   parity work within the [product scope](product.md). Release 1 still
   requires owner declaration. Development data is disposable.
-- TestFlight 0.1 (6) is available to **Owner Verification** on Mac and
-  iPhone. Both archives predate the latest Help revision and were signed
-  for production iCloud. The Mac archive includes Apple silicon and Intel.
-  The walkthrough on the matching TestFlight installs is pending. Both
-  builds are waiting for TestFlight App Review for the two approved
-  **External Testers**, with automatic invitations on approval. Use fake
-  records in this private trial. Public release and further production
-  schema promotion each need separate approval.
+- TestFlight 0.1 (7) is in testing on Mac and iPhone with **Owner
+  Verification** as the only group. Both builds are internal only,
+  signed for production iCloud and push. The Mac build includes
+  Apple silicon and Intel. **External Testers** remain on build 6.
+  Before updating, verify a portable backup. Update both devices and
+  check the existing practice, a saved visit and note, balances and
+  delivery in both directions. Use fake records in this private trial.
+  Public release and further production schema promotion each need
+  separate approval.
   [TestFlight procedure](building.md#testflight-updates)
 - Use [SlotIt Test](building.md#try-the-shared-test-workspace) for signed
   checks with fake records. The existing signing team, Apple Account,

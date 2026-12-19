@@ -1,7 +1,7 @@
 import Foundation
 import SlotItStore
 
-/// One verified owner and one selected copy per iPhone installation.
+/// One verified owner and one selected copy per installation.
 /// The offline identity is evidence for reopening, never permission to change owners.
 public struct DevelopmentPracticeAccountSettings {
     public struct Selection: Codable {
@@ -62,7 +62,7 @@ public struct DevelopmentPracticeAccountSettings {
         if let owner = saved.owner {
             guard owner == account else { throw PracticeSyncError.wrongAccount }
         } else {
-            // Build 6 kept the binding separately, even when Drive supplied no token.
+            // On iPhone, build 6 kept the binding separately, even without a Drive token.
             // Never let the account currently signed in choose among multiple copies.
             if let previous = try previousSelection() {
                 guard saved.binding == nil || saved.binding?.account == previous.binding.account else {

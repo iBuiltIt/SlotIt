@@ -130,20 +130,12 @@ final class DevelopmentSyncHost {
         return directory
     }
 
-    #if os(macOS)
-    private struct Settings: Codable {
-        var identity: Data?
-        var binding: PracticeSyncBinding?
-        var location: Data?
-    }
-    #endif
-
     private(set) var access: DevelopmentPracticeSyncAccess?
     private(set) var cachedBinding: PracticeSyncBinding?
     private(set) var cachedLocation: Data?
     private(set) var revision = 0
     private(set) var failure: String?
-    private let settingsDirectory: URL
+    private let settings: DevelopmentPracticeAccountSettings
     @ObservationIgnored private lazy var connectedSession = DevelopmentPracticeSyncSession(deployment: Self.deployment,
         developmentScope: Self.developmentScope) { [weak self] event in
         guard let self else { return }
@@ -164,7 +156,7 @@ final class DevelopmentSyncHost {
     }
 
     init(settingsDirectory: URL? = nil) {
-        self.settingsDirectory = settingsDirectory ?? Self.directory
+        settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory ?? Self.directory)
         if let url = Self.diagnosticURL {
             // Leave the cache empty until this opted-in launch observes a failure.
             try? FileManager.default.removeItem(at: url)
@@ -411,9 +403,14 @@ final class DevelopmentSyncHost {
     func verifyAccount() async throws {
         failure = nil
         _ = try Self.testWorkspace.get()
-        #if os(iOS)
-        let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
-        let verified = try await session.resolveAccount(cachedIdentity: settings.cachedIdentity())
+        let cachedIdentity = try settings.cachedIdentity()
+        #if os(macOS)
+        if Self.deployment.environment == .development, ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
+            let identity = FileManager.default.ubiquityIdentityToken
+            Self.logger.info("Offline fixture proof: saved \(cachedIdentity != nil, privacy: .public), local \(identity != nil, privacy: .public), secure coding \(identity is NSSecureCoding, privacy: .public).")
+        }
+        #endif
+        let verified = try await session.resolveAccount(cachedIdentity: cachedIdentity)
         do {
             let selection = try settings.selection(for: verified.account)
             guard verified.canSync || selection != nil else {
@@ -430,37 +427,13 @@ final class DevelopmentSyncHost {
             await session.stop()
             throw error
         }
-        #else
-        let settings = try loadSettings()
-        if Self.deployment.environment == .development, ProcessInfo.processInfo.arguments.contains("--simulate-development-sync-offline") {
-            let identity = FileManager.default.ubiquityIdentityToken
-            Self.logger.info("Offline fixture proof: saved \(settings.identity != nil, privacy: .public), local \(identity != nil, privacy: .public), secure coding \(identity is NSSecureCoding, privacy: .public).")
-        }
-        let verified = try await session.resolveAccount(cachedIdentity: settings.identity)
-        guard verified.canSync || settings.binding != nil else {
-            await session.stop()
-            throw DevelopmentPracticeSyncSessionError.verifiedAccountRequired
-        }
-        if let binding = settings.binding, binding.account != verified.account {
-            await session.stop()
-            throw PracticeSyncError.wrongAccount
-        }
-        cachedBinding = settings.binding
-        cachedLocation = settings.location
-        try saveSettings(Settings(identity: verified.cachedIdentity, binding: cachedBinding, location: cachedLocation))
-        #endif
         access = verified
     }
 
     func connect(_ store: PracticeStore, binding: PracticeSyncBinding, location: Data? = nil) async throws {
         guard let access, access.account == binding.account else { throw PracticeSyncError.wrongAccount }
         let locator = location ?? (cachedBinding?.practiceID == binding.practiceID ? cachedLocation : nil)
-        #if os(iOS)
-        let settings = DevelopmentPracticeAccountSettings(directory: settingsDirectory)
         try settings.save(verifiedAccount: access.account, identity: access.cachedIdentity, binding: binding, location: locator)
-        #else
-        try saveSettings(Settings(identity: access.cachedIdentity, binding: binding, location: locator))
-        #endif
         cachedBinding = binding
         cachedLocation = locator
         Self.logger.info("Opening development generation \(binding.generation.number, privacy: .public).")
@@ -550,7 +523,7 @@ final class DevelopmentSyncHost {
             failure = "Launch SlotIt Test with a valid workspace ID."
         case PracticeSyncError.wrongAccount:
             access = nil
-            failure = "Verify the Apple Account you used to sync your SlotIt data."
+            failure = "Sign in to iCloud with the Apple Account you first used with SlotIt on this device."
         case PracticeSyncError.missingHead, PracticeSyncError.initializationUnavailable:
             failure = "There’s no SlotIt data in iCloud."
         case PracticeSyncError.wrongPractice:
@@ -589,21 +562,5 @@ final class DevelopmentSyncHost {
             }
         }
     }
-
-    #if os(macOS)
-    private var settingsURL: URL {
-        settingsDirectory.appending(path: "SyncSettings.json", directoryHint: .notDirectory)
-    }
-
-    private func loadSettings() throws -> Settings {
-        guard FileManager.default.fileExists(atPath: settingsURL.path) else { return Settings() }
-        return try JSONDecoder().decode(Settings.self, from: Data(contentsOf: settingsURL))
-    }
-
-    private func saveSettings(_ settings: Settings) throws {
-        try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(settings).write(to: settingsURL, options: .atomic)
-    }
-    #endif
 }
 #endif

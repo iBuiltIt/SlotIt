@@ -2,9 +2,9 @@
 
 ## Open your practice on iPhone
 
-You’ll need an internet connection and iCloud to set up or recover your practice, even on one device. Use one Apple Account for SlotIt on this iPhone. If you already use SlotIt on a Mac, sign in with the same account. SlotIt checks iCloud and opens your practice.
+Before you open SlotIt for the first time, check which Apple Account you’re using for iCloud on this iPhone. If you already use SlotIt on a Mac, use the same account. SlotIt remembers the first account it verifies, even if you close the app before tapping **Set Up SlotIt**.
 
-If you’re starting your first calendar, tap **Set Up SlotIt**. If you expected to see appointments, check that you’re signed in with your original Apple Account before starting a new calendar.
+Go online to set up or recover your practice. SlotIt checks iCloud and opens your existing practice. If you’re starting your first calendar, tap **Set Up SlotIt**. If you expected to see appointments, [check your Apple Account](#sync-with-icloud) before starting a new calendar.
 
 ![Set Up SlotIt on iPhone after the iCloud check, with a reminder to use the same Apple Account on Mac.](images/ios-practice-setup.png "Tap Set Up SlotIt to start your first calendar.")
 
@@ -68,9 +68,9 @@ If you change your mind before saving prices, use **Revert Changes…** in Prici
 
 After the first online check, you can reopen your practice and save changes offline while SlotIt can confirm your Apple Account.
 
-If you’ve signed out or switched accounts, sign back in with the Apple Account you used to set up SlotIt. If SlotIt can’t confirm the account, reconnect to the internet and tap **Check iCloud Again** when it appears.
+If you’ve signed out or switched accounts, sign back in to iCloud with the Apple Account you first used with SlotIt on this iPhone. If SlotIt can’t confirm the account, reconnect to the internet and tap **Check iCloud Again** when it appears.
 
-Check **Menu → Settings → iCloud** for changes waiting to sync. SlotIt retries while the app is active. To try right away, tap **Sync Now**. You can also pull down in Clients or History.
+Check **Menu → Settings → iCloud** for changes waiting to sync. While your practice is open on screen, SlotIt retries sending your edits and checks for changes it may have missed from your Mac. To check right away, tap **Sync Now** or pull down in Clients or History.
 
 Even after iCloud receives a change, your other device needs to sync before you’ll see it there. If a move is waiting for attendance, let the device where you recorded it finish syncing, then try again. If SlotIt asks for an update, install it and reopen the app.
 
